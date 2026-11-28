@@ -38,6 +38,7 @@ To call it as `git-companion` from any directory:
 | `crawl`  | Find Git repositories, commit and push the ones that need it, pull the others. |
 | `ignore` | Add patterns to the `.gitignore` of the current repository.                    |
 | `acp`    | Add, commit and push every change of the current repository.                   |
+| `stray`  | Report the repositories on a watched branch while other branches exist.        |
 
 ### crawl
 
@@ -147,6 +148,33 @@ The message:
 Then `git add .`, `git commit -m <message>`, and `git push`, or `git push -u origin <branch>` when the branch has no upstream. The first failing step prints `git add failed.`, `git commit failed.` or `git push failed.` and stops with exit code 1; after a failed push, the commit stays in place. Success prints `Committed and pushed.` with exit code 0.
 
 Every message goes to stdout; the output of git is shown as it is produced. Ctrl+C prints `Interrupted.` on stderr and exits with 130.
+
+### stray
+
+```sh
+npx @lalba-anthony/git-companion stray -f 0:~/projects -f 2:~/Desktop/Projets
+npx @lalba-anthony/git-companion stray -f 0:~/projects -b main -b trunk
+```
+
+| Option                        | Effect                                                                                                                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-r`, `--repo <path>`         | Repository to check. Repeatable. A path that is not a repository is ignored.                                                                                                           |
+| `-f`, `--folder <depth:path>` | Folder searched for repositories. Repeatable. The depth prefix is required: `0` checks the direct children only, `N` goes `N` levels below.                                            |
+| `-b`, `--branch <name>`       | Branch to watch. Repeatable. Replaces the default `main` and `master`: to keep `main`, repeat it (`-b main -b trunk`). Surrounding blanks are removed; a blank value is a usage error. |
+
+At least one `--repo` or `--folder` is required. Repositories are discovered exactly as by [crawl](#crawl): same path resolution and `~` expansion, same discovery rules, same deduplication. A `.nogitautomation` file at the root of a repository opts it out of this function too.
+
+A repository is stray when its current branch is a watched branch while at least one other branch exists. A detached HEAD is on no branch, so it is never watched. The function only reports: being stray is not a failure.
+
+Each repository on a watched branch, in discovery order:
+
+1. `Fetching <path>...`, then `git fetch --all --prune`: every remote is fetched, and the remote-tracking branches deleted on their remote are removed. The output of git is shown as it is produced, and git may ask for credentials. A failing fetch prints `git fetch failed in <name>.` as a warning, and the branches are checked as of the last fetch.
+2. The other branches are the local branches and the remote-tracking branches of every remote, with the remote name removed (`origin/feature` and `upstream/feature` both count as `feature`; a remote name may contain a slash), symbolic refs such as `origin/HEAD` left out, deduplicated, without the current branch, and sorted case-insensitively. Merged branches count, and so do the other watched branches: a repository on `main` that also has a `master` branch is stray.
+3. When there is at least one, `<name> is on <branch>, other branches : <list>` is printed as a warning.
+
+The run prints `Crawling folders and scanning repos...`, then `<N> repo(s) skipped : <names>` and `<N> repo(s) on a watched branch : <names>`, the block of each repository on a watched branch, and ends with `<N> stray repo(s) : <names>`, or `No stray repo.`, and exit code 0.
+
+A failing `git branch --show-current` (while scanning), `git remote` or `git for-each-ref` prints `git branch failed in <name>.`, `git remote failed in <name>.` or `git for-each-ref failed in <name>.` as an error, and the repository is not checked. The next repositories are still processed, and the run then ends with `<N> repo(s) failed : <names>` and exit code 1. Ctrl+C prints `Interrupted. Aborting check.` and exits with 130.
 
 ## Conventional Commits
 

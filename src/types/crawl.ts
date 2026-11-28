@@ -1,11 +1,5 @@
 import type { Repo } from '../utils/repo.js';
 
-export interface FolderToCrawl {
-  readonly path: string;
-  // 0: only the direct children of the folder are checked
-  readonly maxDepth: number;
-}
-
 export type PushReason = 'uncommitted' | 'unpushed' | 'no-upstream';
 
 export interface RepoToPush {

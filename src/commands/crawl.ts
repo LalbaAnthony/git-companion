@@ -1,10 +1,7 @@
-import { readdir } from 'node:fs/promises';
-import path from 'node:path';
 import { AlreadyReportedError, UsageError } from '../errors.js';
-import type { CommandContext, ProcessRunner } from '../types/command.js';
+import type { CommandContext } from '../types/command.js';
 import type {
   CommitSettings,
-  FolderToCrawl,
   Outcome,
   PushReason,
   RepoToPush,
@@ -15,14 +12,19 @@ import {
   commitAnswerError,
   noConventionalOption,
 } from '../utils/conventional-commit.js';
-import { canonicalPath, isDirectory } from '../utils/fs.js';
+import {
+  discoverRepos,
+  folderOption,
+  parseDiscoveryTargets,
+  repoNames,
+} from '../utils/discovery.js';
 import {
   acceptedMessageCommand,
   parseMessageCommand,
   suggestMessage,
   yesOption,
 } from '../utils/message-command.js';
-import { Repo } from '../utils/repo.js';
+import type { Repo } from '../utils/repo.js';
 import { defineCommand } from './define.js';
 
 const commandName = 'crawl';
@@ -34,110 +36,6 @@ const pushReasonMessages: Record<PushReason, string> = {
   unpushed: 'has unpushed commits.',
   'no-upstream': 'has no upstream branch.',
 };
-
-// A leading ~ is expanded because PowerShell passes it as is to native programs
-function expandHome(value: string, homeDir: string): string {
-  if (value === '~') {
-    return homeDir;
-  }
-  if (value.startsWith('~/') || value.startsWith('~\\')) {
-    return path.join(homeDir, value.slice(2));
-  }
-  return value;
-}
-
-function resolvePath(value: string, context: CommandContext): string {
-  return path.resolve(context.cwd, expandHome(value, context.homeDir));
-}
-
-function parseRepoPath(value: string, context: CommandContext): string {
-  if (value === '') {
-    throw new UsageError("option '--repo' requires a non-empty path", commandName);
-  }
-  return resolvePath(value, context);
-}
-
-// <depth>:<path>, split on the first colon only, so 2:C:\Users stays valid
-function parseFolder(value: string, context: CommandContext): FolderToCrawl {
-  const match = /^(\d+):(.+)$/s.exec(value);
-  const depth = match?.[1];
-  const folderPath = match?.[2];
-  if (depth === undefined || folderPath === undefined) {
-    throw new UsageError(
-      `option '--folder' expects <depth>:<path>, got '${value}'`,
-      commandName,
-    );
-  }
-  return { path: resolvePath(folderPath, context), maxDepth: Number(depth) };
-}
-
-function compareCaseInsensitive(left: string, right: string): number {
-  const a = left.toLowerCase();
-  const b = right.toLowerCase();
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-async function crawlChildren(
-  folderPath: string,
-  maxDepth: number,
-  currentDepth: number,
-  runner: ProcessRunner,
-): Promise<Repo[]> {
-  const repos: Repo[] = [];
-
-  let entries: string[];
-  try {
-    entries = await readdir(folderPath);
-  } catch {
-    // Missing or unreadable directory (permissions, broken mount...): skipped
-    return repos;
-  }
-
-  // NTFS returns entries sorted while ext4/btrfs return them in arbitrary
-  // order. Sort case-insensitively to get the same order on every platform.
-  for (const entry of entries.sort(compareCaseInsensitive)) {
-    // Never explore the internals of a repository
-    if (entry === '.git') {
-      continue;
-    }
-    const entryPath = path.join(folderPath, entry);
-    const repo = new Repo(entryPath, runner);
-    if (await repo.isRepo()) {
-      // A repository stops the descent
-      repos.push(repo);
-    } else if (currentDepth < maxDepth && (await isDirectory(entryPath))) {
-      repos.push(
-        ...(await crawlChildren(entryPath, maxDepth, currentDepth + 1, runner)),
-      );
-    }
-  }
-  return repos;
-}
-
-// Unlike its children, the folder itself is explored even when it is a repository
-async function crawlFolder(
-  folder: FolderToCrawl,
-  runner: ProcessRunner,
-): Promise<Repo[]> {
-  const root = new Repo(folder.path, runner);
-  const repos = (await root.isRepo()) ? [root] : [];
-  repos.push(...(await crawlChildren(folder.path, folder.maxDepth, 0, runner)));
-  return repos;
-}
-
-// Keeps the first occurrence of every repository, in discovery order
-async function deduplicate(repos: readonly Repo[]): Promise<Repo[]> {
-  const seen = new Set<string>();
-  const unique: Repo[] = [];
-  for (const repo of repos) {
-    const key = await canonicalPath(repo.path);
-    if (!seen.has(key)) {
-      seen.add(key);
-      unique.push(repo);
-    }
-  }
-  return unique;
-}
 
 async function pushReason(repo: Repo): Promise<PushReason | undefined> {
   if (await repo.hasUncommittedChanges()) {
@@ -159,10 +57,6 @@ async function pullUnlessPushNeeded(repo: Repo): Promise<number | undefined> {
     return undefined;
   }
   return repo.pull();
-}
-
-function names(repos: readonly Repo[]): string {
-  return repos.map((repo) => repo.name).join(', ');
 }
 
 function reportFailure(cli: Cli, step: string, repo: Repo): Outcome {
@@ -317,14 +211,7 @@ export const crawl = defineCommand({
       valueName: 'path',
       description: 'Repository to sync',
     },
-    folder: {
-      type: 'string',
-      short: 'f',
-      multiple: true,
-      valueName: 'depth:path',
-      description:
-        'Folder searched for repositories, <depth> levels below its direct children',
-    },
+    folder: folderOption,
     'default-message': {
       type: 'string',
       short: 'm',
@@ -345,14 +232,12 @@ export const crawl = defineCommand({
   },
 
   async run(options, context) {
-    const repoPaths = options.repo.map((value) => parseRepoPath(value, context));
-    const folders = options.folder.map((value) => parseFolder(value, context));
-    if (repoPaths.length === 0 && folders.length === 0) {
-      throw new UsageError(
-        "at least one '--repo' or '--folder' is required",
-        commandName,
-      );
-    }
+    const targets = parseDiscoveryTargets(
+      options.repo,
+      options.folder,
+      context,
+      commandName,
+    );
     const conventional = !options['no-conventional'];
     const defaultMessage = options['default-message'].trim();
     if (defaultMessage === '') {
@@ -382,22 +267,11 @@ export const crawl = defineCommand({
     const cli = new Cli(context);
     cli.print('Crawling folders and scanning repos...', 'white');
 
-    const found: Repo[] = [];
-    for (const repoPath of repoPaths) {
-      const repo = new Repo(repoPath, context.runner);
-      if (await repo.isRepo()) {
-        found.push(repo);
-      }
-    }
-    for (const folder of folders) {
-      found.push(...(await crawlFolder(folder, context.runner)));
-    }
-
     const skipped: Repo[] = [];
     const toPush: RepoToPush[] = [];
     const toPull: Repo[] = [];
 
-    for (const repo of await deduplicate(found)) {
+    for (const repo of await discoverRepos(targets, context.runner)) {
       if (!(await repo.shouldSync())) {
         skipped.push(repo);
         continue;
@@ -411,11 +285,11 @@ export const crawl = defineCommand({
     }
 
     cli.print(
-      `\n${String(skipped.length)} repo(s) skipped : ${names(skipped)}`,
+      `\n${String(skipped.length)} repo(s) skipped : ${repoNames(skipped)}`,
       skipped.length > 0 ? 'warning' : 'success',
     );
     cli.print(
-      `\n${String(toPush.length)} repo(s) to push : ${names(toPush.map((entry) => entry.repo))}`,
+      `\n${String(toPush.length)} repo(s) to push : ${repoNames(toPush.map((entry) => entry.repo))}`,
       toPush.length > 0 ? 'warning' : 'success',
     );
     cli.print(
@@ -440,7 +314,7 @@ export const crawl = defineCommand({
       return;
     }
     cli.print(
-      `\n\n${String(failed.length)} repo(s) failed : ${names(failed)}\n`,
+      `\n\n${String(failed.length)} repo(s) failed : ${repoNames(failed)}\n`,
       'error',
     );
     throw new AlreadyReportedError();

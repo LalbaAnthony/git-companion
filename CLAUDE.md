@@ -10,7 +10,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 
 ## Status
 
-- Three functions are implemented: `crawl`, `ignore` and `acp` (see [crawl decisions](#crawl-decisions), [ignore decisions](#ignore-decisions) and [acp decisions](#acp-decisions)).
+- Four functions are implemented: `crawl`, `ignore`, `acp` and `stray` (see [crawl decisions](#crawl-decisions), [ignore decisions](#ignore-decisions), [acp decisions](#acp-decisions) and [stray decisions](#stray-decisions)).
 - The number of functions will grow, and every function has its own, different options.
 
 ## Commands
@@ -19,7 +19,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 npm run lint        # eslint, type-aware on src/ and tests/
 npm run lint:fix
 npm run typecheck   # tsc with tsconfig.json: src/ + tests/, noEmit
-npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl tests drive real git repositories)
+npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl and stray tests drive real git repositories)
 npm run test:watch
 npm run build       # tsc -p tsconfig.build.json: src/ -> dist/
 npm run dev         # build in watch mode
@@ -49,22 +49,26 @@ src/commands/define.ts        defineCommand(): typed declaration of a function
 src/commands/crawl.ts         the crawl function
 src/commands/ignore.ts        the ignore function
 src/commands/acp.ts          the acp function
+src/commands/stray.ts         the stray function
 src/utils/cli.ts              Cli (print, clear, questionText/List/Confirm) and shouldUseColors()
 src/utils/process.ts          createProcessRunner(): capture() / run() of external programs, captureShell() of a command line
 src/utils/repo.ts             Repo: git operations on a working copy
 src/utils/message-command.ts  parseMessageCommand(), acceptedMessageCommand(), suggestMessage(), yesOption: the --message-command and --yes shared by crawl and acp
 src/utils/conventional-commit.ts  conventionalCommitViolation(), checkMessageOption(), commitAnswerError(), noConventionalOption: the Conventional Commits check shared by crawl and acp
+src/utils/discovery.ts        parseDiscoveryTargets(), discoverRepos(), folderOption, repoNames(): the repository discovery shared by crawl and stray
 src/utils/fs.ts               canonicalPath(), pathExists(), isDirectory(), isFile() (follow symlinks, false on error)
 src/types/command.ts          Command, option specs, OptionValues, CommandContext, ProcessRunner, ProcessRunnerOptions
 src/types/cli.ts              CliArguments (help | version | run), MainOptions, TokenizeConfig, Token, OptionToken
 src/types/terminal.ts         Style, TextQuestionOptions, PromptContext
 src/types/help.ts             HelpRow
-src/types/crawl.ts            FolderToCrawl, PushReason, RepoToPush, Outcome, CommitSettings
+src/types/discovery.ts        FolderToCrawl, DiscoveryTargets
+src/types/crawl.ts            PushReason, RepoToPush, Outcome, CommitSettings
+src/types/stray.ts            WatchedRepo, CheckOutcome
 tests/fixtures/commands.ts    fake commands (alpha, beta-long-name), captureStream(), createContext(), writeNodeCommand()
 tests/fixtures/git.ts         sandbox with an isolated git config, repo/remote factories
 tests/fixtures/prompts.ts     answerInTurn() (inquirer's validation loop on the mocked input), anyValidate
 tests/types/                  test-only types: commands.ts (CapturedStream, TestContext), git.ts (Sandbox, RepoFixture)
-tests/commands/               crawl, ignore, acp and registry tests
+tests/commands/               crawl, ignore, acp, stray and registry tests
 tests/utils/                  Cli, process runner and Conventional Commits tests
 ```
 
@@ -117,7 +121,7 @@ Every point below was decided by the user, including the ones that look odd; the
 
 - Options: `-r/--repo <path>` and `-f/--folder <depth:path>` are repeatable and have no default; at least one of them is required. The depth prefix of `--folder` is mandatory, and a single depth per folder replaces any recursive flag (0 = direct children only). `-m/--default-message` defaults to `feat: various updates`; it is the suggestion of the commit question when no message command output is available, never an implicit fallback. It is trimmed, and must follow Conventional Commits unless `-n/--no-conventional` is given (see [Conventional Commits decisions](#conventional-commits-decisions)).
 - `Cli` (`src/utils/cli.ts`) is the terminal utility of the whole repository, not of crawl only, with `print`, `clear`, `questionText`, `questionList` and `questionConfirm` (which defaults to no).
-- Discovery: only a `.git` directory counts (worktrees and submodules are ignored); the crawled folder itself is added when it is a repository and its children are still explored; children are sorted case-insensitively; a repository among the children stops the descent; `.git` directories are never explored; a missing or unreadable folder, and a `--repo` path that is not a repository, are ignored silently; repositories are deduplicated by real path, first occurrence wins.
+- Discovery (implemented once in `src/utils/discovery.ts`, shared with stray): only a `.git` directory counts (worktrees and submodules are ignored); the crawled folder itself is added when it is a repository and its children are still explored; children are sorted case-insensitively; a repository among the children stops the descent; `.git` directories are never explored; a missing or unreadable folder, and a `--repo` path that is not a repository, are ignored silently; repositories are deduplicated by real path, first occurrence wins.
 - Classification: a `.nogitautomation` file opts a repository out; a failing `git status` counts as dirty; a clean repository ahead of its upstream, or without upstream (detached HEAD included), goes to the push list.
 - Push loop: the guarded pull call that never pulls in practice is intentional; a detached HEAD fails without a question; without a terminal and without `--yes`, a repository needing a commit message fails; the question always has a default answer (message command output, else `--default-message`); the answer is trimmed and validated inside the question (inquirer `validate`): a blank answer, only possible after discarding the suggestion with Backspace, shows `Commit message required.` even with `--no-conventional`, and an answer that does not follow Conventional Commits shows `Not a Conventional Commits message: <reason>`; the question stays open in both cases; `skip`, compared after the trim, leaves the repository untouched; a clean repository is pushed without a question; a branch without upstream is pushed with `git push -u origin <branch>`, so a repository without `origin` fails on every run.
 - Message command: `-c/--message-command <command>` is optional, without default; an empty value is a usage error. It is implemented once in `src/utils/message-command.ts` and must stay strictly the same in crawl and acp. It is a generic command line run by `captureShell()` (system shell, `shell: true`) in the repository, only for a repository with uncommitted changes, only when a question can be asked, sequentially right before that question, after `Generating the commit message...` (info). Its stdout (CRLF to LF, trimmed, inner lines kept) becomes the default answer of the question (inquirer `prefill: 'tab'`: Enter accepts, Tab edits, typing replaces, Backspace discards it); its stderr is shown live. An exit code other than 0, an empty output or, without `--no-conventional`, an output that does not follow Conventional Commits prints `message command failed in <name>.` (warning) and `--default-message` is suggested instead: the repository does not fail. The function the user plugs in differs per machine: never name a specific one in code, docs or tests.
@@ -146,6 +150,18 @@ Port of the user's `gacp` shell function (add/commit/push). The function is name
 - Message: `--message` is used without question, so acp works in pipelines. With `-c` and `-y`, `Generating the commit message...`, then the output is committed as is, without question and without terminal; a failure of the command prints `message command failed.` as an error and exits with 1 before `git add`. Otherwise, without a terminal, `Cannot ask for a commit message: stdin is not a terminal.` (exit 1) and the message command is not run. With `-c`: `Generating the commit message...`, then the question `Commit message` prefilled as in crawl; a failed command, or without `--no-conventional` an output that does not follow Conventional Commits, prints `message command failed.` (no repository name) and the question is asked without default. The answer is trimmed. Without `--no-conventional`, it is validated inside the question as in crawl: a blank answer shows `Commit message required.`, a non-conforming one `Not a Conventional Commits message: <reason>`, and the question stays open. With `--no-conventional`, the question has no validation and a blank answer prints `Commit message required. Aborting.` (exit 1).
 - Steps: `git add .`, `git commit -m`, then `git push`, or `git push -u origin <branch>` without upstream (unlike the original function). The first failure prints `git add failed.`, `git commit failed.` or `git push failed.` (exit 1). Success prints `Committed and pushed.`.
 - No `onInterrupt`: Ctrl+C prints the generic `Interrupted.`.
+
+## stray decisions
+
+Derived from a proof of concept of the user (a PowerShell script), whose behavior was not kept as is. It reports the repositories left on a production branch while other branches exist. Every point below was decided by the user. Do not change any of them without asking. `docs/usage.md` describes the resulting behavior in full.
+
+- A separate function, not a part of crawl: crawl is unchanged. Discovery is exactly crawl's, through `src/utils/discovery.ts`, which must stay strictly the same in both: `-r/--repo <path>` and `-f/--folder <depth:path>`, repeatable, at least one required, same rules. The differences of the proof of concept (default to the current folder, unlimited depth, nested repositories, symlinks skipped, `.git` files, `node_modules` excluded) were rejected. A `.nogitautomation` file opts a repository out, and the opted-out repositories are listed as in crawl.
+- `-b/--branch <name>`, repeatable: the watched branches. Given values replace the default `main` and `master` (they are not added to it). Each value is trimmed; a blank one is a usage error. A repository is a candidate when its current branch is watched; a detached HEAD never is.
+- Each candidate runs `git fetch --all --prune` through `run()`: output visible, credential prompts allowed. A failing fetch prints `git fetch failed in <name>.` as a warning and the branches are checked as of the last fetch (exit code unchanged).
+- Other branches: local and remote-tracking branches of every remote, remote name stripped (longest matching remote, since a remote name may contain `/`), symbolic refs (`origin/HEAD`) excluded, deduplicated, every branch except the current one (merged branches and other watched branches count), sorted case-insensitively.
+- Output, through `Cli` on stdout, in crawl's style: `Crawling folders and scanning repos...` (white), `<N> repo(s) skipped : <names>` (warning, success if 0), `<N> repo(s) on a watched branch : <names>` (info), then for each candidate a blank-line block `Fetching <path>...` (white) and, when stray, `<name> is on <branch>, other branches : <list>` (warning); it ends with `<N> stray repo(s) : <names>` (warning) or `No stray repo.` (success). Being stray is not a failure: exit code 0.
+- A failing `git branch --show-current` (while scanning), `git remote` or `git for-each-ref` prints `git <step> failed in <name>.` (error), the repository is not checked, the run goes on and ends with `<N> repo(s) failed : <names>` (error) and exit code 1.
+- Ctrl+C prints `Interrupted. Aborting check.` (warning) and exits with 130.
 
 ## Conventional Commits decisions
 

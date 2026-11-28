@@ -2,6 +2,10 @@ import path from 'node:path';
 import type { ProcessRunner } from '../types/command.js';
 import { isDirectory, isFile, pathExists } from './fs.js';
 
+function outputLines(stdout: string): string[] {
+  return stdout.split(/\r?\n/).filter((line) => line !== '');
+}
+
 // A Git working copy, driven through the git executable. Actions return the
 // exit code of git; their output goes straight to the user.
 export class Repo {
@@ -47,6 +51,40 @@ export class Repo {
     return result.stdout.trim();
   }
 
+  // Empty on a detached HEAD, undefined when git fails
+  async readCurrentBranch(): Promise<string | undefined> {
+    const result = await this.#capture(['branch', '--show-current']);
+    return result.exitCode === 0 ? result.stdout.trim() : undefined;
+  }
+
+  // Names of the configured remotes; undefined when git fails
+  async remoteNames(): Promise<string[] | undefined> {
+    const result = await this.#capture(['remote']);
+    return result.exitCode === 0 ? outputLines(result.stdout) : undefined;
+  }
+
+  // Full names of the local and remote-tracking branches, symbolic refs such
+  // as refs/remotes/origin/HEAD left out; undefined when git fails
+  async branchRefs(): Promise<string[] | undefined> {
+    const result = await this.#capture([
+      'for-each-ref',
+      '--format=%(refname)%09%(symref)',
+      'refs/heads',
+      'refs/remotes',
+    ]);
+    if (result.exitCode !== 0) {
+      return undefined;
+    }
+    const refs: string[] = [];
+    for (const line of outputLines(result.stdout)) {
+      const [refName = '', symref = ''] = line.split('\t');
+      if (symref === '') {
+        refs.push(refName);
+      }
+    }
+    return refs;
+  }
+
   async hasUncommittedChanges(): Promise<boolean> {
     // Porcelain output is stable and locale-independent. A failing git status
     // counts as dirty.
@@ -74,6 +112,11 @@ export class Repo {
 
   pull(): Promise<number> {
     return this.#run(['pull']);
+  }
+
+  // Every remote; remote-tracking branches deleted on their remote are removed
+  fetchAll(): Promise<number> {
+    return this.#run(['fetch', '--all', '--prune']);
   }
 
   status(): Promise<number> {
