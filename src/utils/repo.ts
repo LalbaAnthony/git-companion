@@ -85,6 +85,21 @@ export class Repo {
     return refs;
   }
 
+  // Folder git runs the hooks from, as git prints it: core.hooksPath read
+  // from the whole configuration, else .git/hooks. A relative value is
+  // relative to the root of the working tree. undefined when git fails.
+  async hooksFolder(): Promise<string | undefined> {
+    const result = await this.#capture(['rev-parse', '--git-path', 'hooks']);
+    return result.exitCode === 0
+      ? result.stdout.replace(/\r?\n$/, '')
+      : undefined;
+  }
+
+  // The local configuration takes precedence over the global one
+  setHooksPath(folder: string): Promise<number> {
+    return this.#run(['config', '--local', 'core.hooksPath', folder]);
+  }
+
   async hasUncommittedChanges(): Promise<boolean> {
     // Porcelain output is stable and locale-independent. A failing git status
     // counts as dirty.

@@ -11,7 +11,7 @@ import { canonicalPath, isDirectory } from './fs.js';
 import { Repo } from './repo.js';
 
 // Repository discovery shared by every function that walks repositories
-// (crawl, stray): it must stay strictly the same in all of them. Only the
+// (crawl, stray, unhooked): it must stay strictly the same in all of them. Only the
 // description of --repo differs, so each function declares that option itself.
 
 export const folderOption = {

@@ -13,13 +13,13 @@ src/errors.ts              GCError and its subclasses, with their exit codes
 src/version.ts             reads the version from package.json on demand
 src/commands/index.ts      the registry: every function exposed by the CLI
 src/commands/define.ts     defineCommand(): typed declaration of a function
-src/commands/<name>.ts     one file per function (crawl.ts, ignore.ts, acp.ts, stray.ts)
+src/commands/<name>.ts     one file per function (crawl.ts, ignore.ts, acp.ts, stray.ts, unhooked.ts)
 src/utils/cli.ts           Cli: styled output and questions; shouldUseColors()
 src/utils/process.ts       createProcessRunner(): runs external programs (git, user command lines)
 src/utils/repo.ts          Repo: a Git working copy driven through the git executable
 src/utils/message-command.ts  --message-command and --yes, shared by crawl and acp: validation, run, output
 src/utils/conventional-commit.ts  Conventional Commits check and --no-conventional, shared by crawl and acp
-src/utils/discovery.ts     --repo / --folder parsing, repository walk and deduplication, shared by crawl and stray
+src/utils/discovery.ts     --repo / --folder parsing, repository walk and deduplication, shared by crawl, stray and unhooked
 src/utils/fs.ts            canonicalPath(), pathExists(), isDirectory(), isFile()
 src/types/command.ts       Command, option specs, CommandContext, ProcessRunner, ProcessRunnerOptions
 src/types/cli.ts           CliArguments, MainOptions, the parseArgs tokens (TokenizeConfig, Token, OptionToken)
@@ -28,6 +28,7 @@ src/types/help.ts          HelpRow
 src/types/discovery.ts     FolderToCrawl, DiscoveryTargets
 src/types/crawl.ts         the types of the crawl function
 src/types/stray.ts         the types of the stray function
+src/types/unhooked.ts      the types of the unhooked function
 tests/types/               the test-only types of the fixtures (commands.ts, git.ts)
 ```
 
@@ -42,7 +43,8 @@ cli.ts -> commands/index.ts -> commands/<name>.ts -> commands/define.ts
                                                   -> utils/cli.ts, utils/repo.ts -> utils/fs.ts
                                                   -> utils/message-command.ts (crawl, acp) -> utils/conventional-commit.ts
                                                   -> utils/conventional-commit.ts (crawl, acp)
-                                                  -> utils/discovery.ts (crawl, stray) -> utils/repo.ts, utils/fs.ts
+                                                  -> utils/discovery.ts (crawl, stray, unhooked) -> utils/repo.ts, utils/fs.ts
+                                                  -> utils/fs.ts (unhooked)
 ```
 
 In code, a function of the CLI is called a command, because `function` is a reserved word. User-facing text says function.
@@ -128,4 +130,5 @@ A command writes through `new Cli(context)` (or `context.stdout`), runs programs
 - Prompt errors are recognized by name (`ExitPromptError`, `AbortPromptError`): their classes live in `@inquirer/core`, which is not a direct dependency.
 - The message command (`--message-command` of crawl and acp, implemented once in `src/utils/message-command.ts`) is a command line run through the system shell, not an executable with arguments: a function defined in a shell profile is not an executable, so the user picks the shell that defines it. `captureShell()` passes the line alone to `spawn` with `shell: true`, since passing arguments along with `shell` is deprecated by Node.js. The function plugged in differs per machine, so the code, the docs and the tests never name one. `--yes` (spec `yesOption`, exported by the same module so that every function declares it identically) makes the command the only source of the message: no question, so no terminal is needed, and a failure of the command fails the repository (crawl) or the function (acp) instead of falling back on a question.
 - The Conventional Commits check (`src/utils/conventional-commit.ts`, shared by crawl and acp) reimplements the blocking rules of `@commitlint/config-conventional` instead of running commitlint, which would add runtime dependencies. Its `subject-case` rule refuses the sentence, start, pascal and upper cases; each of them leaves the first letter unchanged by `toUpperCase()`, which is the sentence case test, so only that test is implemented. The module also exports the `--no-conventional` option spec, so that every function declares it identically. The check of an answer runs inside the question (inquirer `validate`), which keeps the question open on a refused answer.
-- Repository discovery (`src/utils/discovery.ts`) is shared by every function that walks repositories (crawl, stray), so that they find exactly the same repositories: `--repo` and `--folder` parsing, the walk and the deduplication by real path. The module exports the `--folder` option spec, so that every function declares it identically; `--repo` is declared by each function, because its description names what the function does with the repository. The `.nogitautomation` opt-out is applied by each function on the discovered repositories, not by the walk.
+- Repository discovery (`src/utils/discovery.ts`) is shared by every function that walks repositories (crawl, stray, unhooked), so that they find exactly the same repositories: `--repo` and `--folder` parsing, the walk and the deduplication by real path. The module exports the `--folder` option spec, so that every function declares it identically; `--repo` is declared by each function, because its description names what the function does with the repository. The `.nogitautomation` opt-out is applied by each function on the discovered repositories, not by the walk.
+- unhooked asks git for the folder it runs the hooks from (`git rev-parse --git-path hooks`) instead of reading `core.hooksPath`: git resolves the configuration levels, the `~` expansion and the `.git/hooks` default itself, so the function judges what git actually does. That folder is compared with each expected folder twice, as written (which works for a hooks folder that does not exist, such as an uninstalled `.husky/_`), then with symbolic links resolved.

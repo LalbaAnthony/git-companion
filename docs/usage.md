@@ -33,12 +33,13 @@ To call it as `git-companion` from any directory:
 
 ## Functions
 
-| Function | Purpose                                                                        |
-| -------- | ------------------------------------------------------------------------------ |
-| `crawl`  | Find Git repositories, commit and push the ones that need it, pull the others. |
-| `ignore` | Add patterns to the `.gitignore` of the current repository.                    |
-| `acp`    | Add, commit and push every change of the current repository.                   |
-| `stray`  | Report the repositories on a watched branch while other branches exist.        |
+| Function   | Purpose                                                                        |
+| ---------- | ------------------------------------------------------------------------------ |
+| `crawl`    | Find Git repositories, commit and push the ones that need it, pull the others. |
+| `ignore`   | Add patterns to the `.gitignore` of the current repository.                    |
+| `acp`      | Add, commit and push every change of the current repository.                   |
+| `stray`    | Report the repositories on a watched branch while other branches exist.        |
+| `unhooked` | Report the repositories that contain a hooks folder that git does not use.     |
 
 ### crawl
 
@@ -175,6 +176,32 @@ Each repository on a watched branch, in discovery order:
 The run prints `Crawling folders and scanning repos...`, then `<N> repo(s) skipped : <names>` and `<N> repo(s) on a watched branch : <names>`, the block of each repository on a watched branch, and ends with `<N> stray repo(s) : <names>`, or `No stray repo.`, and exit code 0.
 
 A failing `git branch --show-current` (while scanning), `git remote` or `git for-each-ref` prints `git branch failed in <name>.`, `git remote failed in <name>.` or `git for-each-ref failed in <name>.` as an error, and the repository is not checked. The next repositories are still processed, and the run then ends with `<N> repo(s) failed : <names>` and exit code 1. Ctrl+C prints `Interrupted. Aborting check.` and exits with 130.
+
+### unhooked
+
+```sh
+npx @lalba-anthony/git-companion unhooked -f 0:~/projects -f 2:~/Desktop/Projets
+npx @lalba-anthony/git-companion unhooked -f 0:~/projects -p .githooks -p .hooks --fix
+```
+
+| Option                        | Effect                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-r`, `--repo <path>`         | Repository to check. Repeatable. A path that is not a repository is ignored.                                                                                                                                                                                                                                                            |
+| `-f`, `--folder <depth:path>` | Folder searched for repositories. Repeatable. The depth prefix is required: `0` checks the direct children only, `N` goes `N` levels below.                                                                                                                                                                                             |
+| `-p`, `--path <path>`         | Hooks folder expected in each repository, relative to its root. Repeatable. Replaces the default `.githooks`: to keep it, repeat it (`-p .githooks -p .husky`). Surrounding blanks are removed. A blank value, an absolute path, a path that starts with `~` and a path that leads out of the repository (`../hooks`) are usage errors. |
+| `-x`, `--fix`                 | Enable the hooks of every unhooked repository with `git config --local core.hooksPath <path>`, `<path>` being the first `--path` present in the repository, written as given.                                                                                                                                                           |
+
+At least one `--repo` or `--folder` is required. Repositories are discovered exactly as by [crawl](#crawl): same path resolution and `~` expansion, same discovery rules, same deduplication. A `.nogitautomation` file at the root of a repository opts it out of this function too.
+
+A repository has hooks when at least one `--path` folder exists in it. An empty folder counts, a file does not, and the hooks themselves are not inspected: the executable bit that git requires outside of Windows is not checked. Values that lead to the same folder (`.githooks` and `./.githooks/`) count once.
+
+Its hooks are enabled when the folder git runs them from is one of its `--path` folders or is inside one of them. That folder is the one printed by `git rev-parse --git-path hooks`: `core.hooksPath` read from the whole configuration (local, global and system), relative to the root of the repository when it is relative, else `.git/hooks`. Being inside counts because of tools such as husky, which keeps its hooks in `.husky` and points `core.hooksPath` to the generated `.husky/_`: `-p .husky` accepts it. Otherwise the repository is unhooked, which is not a failure, and `<name> has <folders> but git uses <folder>` is printed as a warning, with the folders present in `--path` order and the folder exactly as git prints it.
+
+With `--fix`, each unhooked repository then gets `git config --local core.hooksPath <path>`, with the first `--path` folder present in it, written as given: a relative value keeps working when the repository moves. The local configuration takes precedence over a global `core.hooksPath`. Success prints `Enabled <path> in <name>.`; a failure prints `git config failed in <name>.` as an error, after the output of git. `--fix` writes the folder itself: for husky, which expects `.husky/_`, run its own install instead.
+
+The run prints `Crawling folders and scanning repos...`, then `<N> repo(s) skipped : <names>` and `<N> repo(s) with hooks : <names>`, then, after a blank line, the lines of the unhooked repositories. It ends with one block: `<N> unhooked repo(s) : <names>`, or `No unhooked repo.`; with `--fix`, when a repository is unhooked, `<N> repo(s) fixed : <names>`; and `<N> repo(s) failed : <names>` when a repository failed. The exit code is 0 unless a repository failed.
+
+A failing `git rev-parse --git-path hooks` prints `git rev-parse failed in <name>.` as an error, and the repository is not checked. It and a failing `git config` fail the repository: the next repositories are still processed, and the run ends with exit code 1. Ctrl+C prints `Interrupted. Aborting check.` and exits with 130.
 
 ## Conventional Commits
 
