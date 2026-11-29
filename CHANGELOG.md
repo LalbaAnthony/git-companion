@@ -1,3 +1,10 @@
+# [1.6.0](https://github.com/LalbaAnthony/git-companion/compare/v1.5.0...v1.6.0) (2026-11-28)
+
+
+### Features
+
+* **stray:** report repos on watched branches with other branches ([ef320ed](https://github.com/LalbaAnthony/git-companion/commit/ef320ed069e6306e72f2be5b50389b97534c47ad))
+
 # [1.5.0](https://github.com/LalbaAnthony/git-companion/compare/v1.4.0...v1.5.0) (2026-11-25)
 
 
