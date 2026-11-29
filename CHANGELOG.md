@@ -1,3 +1,10 @@
+# [1.7.0](https://github.com/LalbaAnthony/git-companion/compare/v1.6.0...v1.7.0) (2026-11-29)
+
+
+### Features
+
+* **unhooked:** report repositories whose hooks folder git does not use ([1ac00b4](https://github.com/LalbaAnthony/git-companion/commit/1ac00b42ddd4494df9106727a14c8a106669ce2f))
+
 # [1.6.0](https://github.com/LalbaAnthony/git-companion/compare/v1.5.0...v1.6.0) (2026-11-28)
 
 
