@@ -17,6 +17,7 @@ import {
   folderOption,
   parseDiscoveryTargets,
   repoNames,
+  scanRepos,
 } from '../utils/discovery.js';
 import {
   acceptedMessageCommand,
@@ -270,16 +271,13 @@ export const crawl = defineCommand({
     const cli = new Cli(context);
     cli.print('Crawling folders and scanning repos...', 'white');
 
-    const skipped: Repo[] = [];
+    const { skipped, scanned } = await scanRepos(
+      await discoverRepos(targets, context.runner),
+      pushReason,
+    );
     const toPush: RepoToPush[] = [];
     const toPull: Repo[] = [];
-
-    for (const repo of await discoverRepos(targets, context.runner)) {
-      if (!(await repo.shouldSync())) {
-        skipped.push(repo);
-        continue;
-      }
-      const reason = await pushReason(repo);
+    for (const { repo, result: reason } of scanned) {
       if (reason === undefined) {
         toPull.push(repo);
       } else {

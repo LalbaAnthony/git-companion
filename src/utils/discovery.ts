@@ -6,7 +6,12 @@ import type {
   MultipleStringOptionSpec,
   ProcessRunner,
 } from '../types/command.js';
-import type { DiscoveryTargets, FolderToCrawl } from '../types/discovery.js';
+import type {
+  DiscoveryTargets,
+  FolderToCrawl,
+  RepoScan,
+} from '../types/discovery.js';
+import { mapConcurrently } from './concurrency.js';
 import { canonicalPath, isDirectory } from './fs.js';
 import { Repo } from './repo.js';
 
@@ -173,6 +178,33 @@ export async function discoverRepos(
     found.push(...(await crawlFolder(folder, runner)));
   }
   return deduplicate(found);
+}
+
+// Repositories scanned at the same time. A scan mostly waits for git, and on
+// some Windows machines starting a process costs hundreds of milliseconds.
+const scanConcurrency = 8;
+
+// Sets aside the repositories that opt out with a .nogitautomation file, then
+// scans the others in parallel. A scan must not print anything: the function
+// reports the results afterwards, in discovery order.
+export async function scanRepos<Result>(
+  repos: readonly Repo[],
+  scan: (repo: Repo) => Promise<Result>,
+): Promise<RepoScan<Result>> {
+  const skipped: Repo[] = [];
+  const kept: Repo[] = [];
+  for (const repo of repos) {
+    if (await repo.shouldSync()) {
+      kept.push(repo);
+    } else {
+      skipped.push(repo);
+    }
+  }
+  const scanned = await mapConcurrently(kept, scanConcurrency, async (repo) => ({
+    repo,
+    result: await scan(repo),
+  }));
+  return { skipped, scanned };
 }
 
 export function repoNames(repos: readonly Repo[]): string {

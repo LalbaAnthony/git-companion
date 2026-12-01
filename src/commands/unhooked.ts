@@ -12,6 +12,7 @@ import {
   folderOption,
   parseDiscoveryTargets,
   repoNames,
+  scanRepos,
 } from '../utils/discovery.js';
 import { canonicalPath, isDirectory } from '../utils/fs.js';
 import type { Repo } from '../utils/repo.js';
@@ -113,12 +114,28 @@ async function usesOneOf(
   return false;
 }
 
+// The hooks folder git uses is read here, during the scan, which runs in
+// parallel, rather than by checkRepo(), which runs repository by repository
+async function scanHooks(
+  repo: Repo,
+  folders: readonly string[],
+): Promise<HookedRepo | undefined> {
+  const [first, ...others] = await presentFolders(repo, folders);
+  if (first === undefined) {
+    return undefined;
+  }
+  return {
+    repo,
+    folders: [first, ...others],
+    hooksFolder: await repo.hooksFolder(),
+  };
+}
+
 async function checkRepo(
-  { repo, folders }: HookedRepo,
+  { repo, folders, hooksFolder }: HookedRepo,
   fix: boolean,
   print: (message: string, style: Style) => void,
 ): Promise<HooksOutcome> {
-  const hooksFolder = await repo.hooksFolder();
   if (hooksFolder === undefined) {
     print(`git rev-parse failed in ${repo.name}.`, 'error');
     return 'failed';
@@ -183,17 +200,14 @@ export const unhooked = defineCommand({
     const cli = new Cli(context);
     cli.print('Crawling folders and scanning repos...', 'white');
 
-    const skipped: Repo[] = [];
+    const { skipped, scanned } = await scanRepos(
+      await discoverRepos(targets, context.runner),
+      (repo) => scanHooks(repo, folders),
+    );
     const hooked: HookedRepo[] = [];
-
-    for (const repo of await discoverRepos(targets, context.runner)) {
-      if (!(await repo.shouldSync())) {
-        skipped.push(repo);
-        continue;
-      }
-      const [first, ...others] = await presentFolders(repo, folders);
-      if (first !== undefined) {
-        hooked.push({ repo, folders: [first, ...others] });
+    for (const { result } of scanned) {
+      if (result !== undefined) {
+        hooked.push(result);
       }
     }
 

@@ -7,6 +7,7 @@ import {
   folderOption,
   parseDiscoveryTargets,
   repoNames,
+  scanRepos,
 } from '../utils/discovery.js';
 import type { Repo } from '../utils/repo.js';
 import { defineCommand } from './define.js';
@@ -125,16 +126,13 @@ export const stray = defineCommand({
     const cli = new Cli(context);
     cli.print('Crawling folders and scanning repos...', 'white');
 
-    const skipped: Repo[] = [];
+    const { skipped, scanned } = await scanRepos(
+      await discoverRepos(targets, context.runner),
+      (repo) => repo.readCurrentBranch(),
+    );
     const watched: WatchedRepo[] = [];
     const failed: Repo[] = [];
-
-    for (const repo of await discoverRepos(targets, context.runner)) {
-      if (!(await repo.shouldSync())) {
-        skipped.push(repo);
-        continue;
-      }
-      const branch = await repo.readCurrentBranch();
+    for (const { repo, result: branch } of scanned) {
       if (branch === undefined) {
         reportFailure(cli, 'git branch', repo);
         failed.push(repo);
