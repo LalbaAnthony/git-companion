@@ -1,3 +1,11 @@
+## [1.7.1](https://github.com/LalbaAnthony/git-companion/compare/v1.7.0...v1.7.1) (2026-12-01)
+
+
+### Performance Improvements
+
+* **crawl,stray,unhooked:** scan the repositories in parallel ([c16be36](https://github.com/LalbaAnthony/git-companion/commit/c16be36fd036abda17da84d4843329f4c111843a))
+* **crawl:** classify each repository with a single git status ([b3a37dc](https://github.com/LalbaAnthony/git-companion/commit/b3a37dc047976c71b513203a8603e37c20e989fc))
+
 # [1.7.0](https://github.com/LalbaAnthony/git-companion/compare/v1.6.0...v1.7.0) (2026-11-29)
 
 
