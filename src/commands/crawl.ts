@@ -38,13 +38,16 @@ const pushReasonMessages: Record<PushReason, string> = {
 };
 
 async function pushReason(repo: Repo): Promise<PushReason | undefined> {
-  if (await repo.hasUncommittedChanges()) {
+  const state = await repo.workingCopyState();
+  // A failing git status counts as dirty
+  if (state === undefined || state.dirty) {
     return 'uncommitted';
   }
-  if (!(await repo.hasUpstream())) {
+  if (!state.hasUpstream) {
     return 'no-upstream';
   }
-  if (await repo.hasUnpushedCommits()) {
+  // Commits that git cannot count count as unpushed
+  if (state.ahead === undefined || state.ahead > 0) {
     return 'unpushed';
   }
   return undefined;

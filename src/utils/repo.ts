@@ -1,9 +1,25 @@
 import path from 'node:path';
 import type { ProcessRunner } from '../types/command.js';
+import type { StatusV2, WorkingCopyState } from '../types/repo.js';
 import { isDirectory, isFile, pathExists } from './fs.js';
 
 function outputLines(stdout: string): string[] {
   return stdout.split(/\r?\n/).filter((line) => line !== '');
+}
+
+function parseStatusV2(stdout: string): StatusV2 {
+  const headers = new Map<string, string>();
+  let hasEntries = false;
+  for (const line of outputLines(stdout)) {
+    const header = /^# (\S+) (.*)$/.exec(line);
+    if (header === null) {
+      hasEntries = true;
+    } else {
+      const [, name = '', value = ''] = header;
+      headers.set(name, value);
+    }
+  }
+  return { headers, hasEntries };
 }
 
 // A Git working copy, driven through the git executable. Actions return the
@@ -118,11 +134,50 @@ export class Repo {
     return result.exitCode === 0;
   }
 
-  // Compared with the remote-tracking branch as of the last fetch. A failing
-  // git rev-list counts as unpushed, like a failing status counts as dirty.
-  async hasUnpushedCommits(): Promise<boolean> {
-    const result = await this.#capture(['rev-list', '--count', '@{u}..HEAD']);
-    return result.exitCode !== 0 || Number(result.stdout.trim()) > 0;
+  // What hasUncommittedChanges(), hasUpstream() and a count of @{u}..HEAD
+  // answer, from a single git process: on some Windows machines starting one
+  // costs hundreds of milliseconds. undefined when git status fails.
+  async workingCopyState(): Promise<WorkingCopyState | undefined> {
+    // --ahead-behind: exact counts, whatever the configuration
+    const result = await this.#capture([
+      'status',
+      '--porcelain=v2',
+      '--branch',
+      '--ahead-behind',
+    ]);
+    if (result.exitCode !== 0) {
+      return undefined;
+    }
+    const { headers, hasEntries } = parseStatusV2(result.stdout);
+
+    // On a detached HEAD, git status may still print the upstream of the
+    // branch HEAD was detached from, while @{u} does not resolve
+    const head = headers.get('branch.head');
+    const onBranch =
+      head !== undefined && head !== '(detached)' && head !== '(unknown)';
+    if (!onBranch || !headers.has('branch.upstream')) {
+      return { dirty: hasEntries, hasUpstream: false, ahead: undefined };
+    }
+
+    const counts = headers.get('branch.ab');
+    if (counts !== undefined) {
+      // +<ahead> -<behind>; +? -? (counts not computed) is not expected with
+      // --ahead-behind, and leaves the count unknown
+      const ahead = /^\+(\d+) /.exec(counts)?.[1];
+      return {
+        dirty: hasEntries,
+        hasUpstream: true,
+        ahead: ahead === undefined ? undefined : Number(ahead),
+      };
+    }
+    // The counts are missing when the upstream branch no longer exists, and
+    // on a branch without any commit, whose upstream may still exist
+    const unborn = headers.get('branch.oid') === '(initial)';
+    return {
+      dirty: hasEntries,
+      hasUpstream: unborn && (await this.hasUpstream()),
+      ahead: undefined,
+    };
   }
 
   pull(): Promise<number> {
