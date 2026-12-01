@@ -56,13 +56,15 @@ src/utils/process.ts          createProcessRunner(): capture() / run() of extern
 src/utils/repo.ts             Repo: git operations on a working copy
 src/utils/message-command.ts  parseMessageCommand(), acceptedMessageCommand(), suggestMessage(), yesOption: the --message-command and --yes shared by crawl and acp
 src/utils/conventional-commit.ts  conventionalCommitViolation(), checkMessageOption(), commitAnswerError(), noConventionalOption: the Conventional Commits check shared by crawl and acp
-src/utils/discovery.ts        parseDiscoveryTargets(), discoverRepos(), folderOption, repoNames(): the repository discovery shared by crawl, stray and unhooked
+src/utils/discovery.ts        parseDiscoveryTargets(), discoverRepos(), scanRepos(), folderOption, repoNames(): the repository discovery and parallel scan shared by crawl, stray and unhooked
+src/utils/concurrency.ts      mapConcurrently(): order-preserving map with a limit on the calls in progress
 src/utils/fs.ts               canonicalPath(), pathExists(), isDirectory(), isFile() (follow symlinks, false on error)
 src/types/command.ts          Command, option specs, OptionValues, CommandContext, ProcessRunner, ProcessRunnerOptions
 src/types/cli.ts              CliArguments (help | version | run), MainOptions, TokenizeConfig, Token, OptionToken
 src/types/terminal.ts         Style, TextQuestionOptions, PromptContext
 src/types/help.ts             HelpRow
-src/types/discovery.ts        FolderToCrawl, DiscoveryTargets
+src/types/discovery.ts        FolderToCrawl, DiscoveryTargets, ScannedRepo, RepoScan
+src/types/repo.ts             StatusV2, WorkingCopyState
 src/types/crawl.ts            PushReason, RepoToPush, Outcome, CommitSettings
 src/types/stray.ts            WatchedRepo, CheckOutcome
 src/types/unhooked.ts         HookedRepo, HooksOutcome, SummaryLine
@@ -71,7 +73,7 @@ tests/fixtures/git.ts         sandbox with an isolated git config, repo/remote f
 tests/fixtures/prompts.ts     answerInTurn() (inquirer's validation loop on the mocked input), anyValidate
 tests/types/                  test-only types: commands.ts (CapturedStream, TestContext), git.ts (Sandbox, RepoFixture)
 tests/commands/               crawl, ignore, acp, stray, unhooked and registry tests
-tests/utils/                  Cli, process runner and Conventional Commits tests
+tests/utils/                  Cli, process runner, concurrency and Conventional Commits tests
 ```
 
 `docs/architecture.md` has the full module graph, the context, the interruption mechanics and the design decisions; `docs/usage.md` the user-facing contract, including the full crawl behavior; `docs/release.md` the release pipeline; `docs/git.md` the branching model.
@@ -104,6 +106,7 @@ Rules for a command:
 - Check `context.interactive` before asking a question: `Cli` throws a `CommandError` when stdin is not a terminal.
 - Convert and validate option values inside the command. Throw `new UsageError(message, '<name>')` for a bad value (exit 2, function usage printed), `CommandError` for a runtime failure (exit 1), `AlreadyReportedError` when the command printed the failure itself (exit 1, nothing more printed). Anything else surfaces as `unexpected error`.
 - Names (functions and options) are kebab-case; shorts are a single letter, unique within the function.
+- A function that walks repositories calls `discoverRepos()` then `scanRepos()`, which sets the `.nogitautomation` repositories aside and scans the others 8 at a time: a scan must not print or ask anything, and the results are reported afterwards in discovery order. Starting a process costs about 250 ms on the user's machine, far more than the walk (85 ms for 90 repositories), so speed comes from fewer git processes and the parallel scan, not from caching the discovery.
 
 ## Code conventions
 
