@@ -293,6 +293,73 @@ describe('crawl: discovery', { timeout: 60_000 }, () => {
   );
 });
 
+describe('crawl: classification', { timeout: 60_000 }, () => {
+  it('pulls a repository that is only behind its upstream', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await commitAndPush(a.path, 'later.txt', 'later\n');
+    await git(a.path, 'reset', '--hard', 'HEAD~1');
+
+    const result = await crawl(['--folder', '0:.']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(
+      summary('0 repo(s) skipped : ', '0 repo(s) to push : ', 1),
+    );
+    expect(existsSync(path.join(a.path, 'later.txt'))).toBe(true);
+  });
+
+  it('counts the commits ahead whatever status.aheadBehind says', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'config', 'status.aheadBehind', 'false');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+
+    const result = await crawl(['--folder', '0:.']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`${a.path} has unpushed commits.\nBranch: main\n`);
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('local commit');
+  });
+
+  it('sees no upstream on a detached HEAD, even at a branch that has one', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+    await git(a.path, 'checkout', '--detach', 'main');
+
+    const result = await crawl(['--folder', '0:.']);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain(`${a.path} has no upstream branch.\nBranch: \n`);
+    expect(result.stdout).toContain('Detached HEAD in a.\n');
+  });
+
+  it('sees no upstream when the upstream branch is gone, and publishes the branch again', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'switch', '-c', 'feature');
+    await git(a.path, 'push', '-u', 'origin', 'feature');
+    await git(a.path, 'push', 'origin', '--delete', 'feature');
+
+    const result = await crawl(['--folder', '0:.']);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(`${a.path} has no upstream branch.\nBranch: feature\n`);
+    expect(await lastRemoteSubject(a.remote ?? '', 'feature')).toBe('initial');
+  });
+
+  it.each([
+    ['refs/heads/main', 'has unpushed commits.'],
+    ['refs/heads/missing', 'has no upstream branch.'],
+  ])('classifies an unborn branch whose upstream is %s', async (merge, reason) => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'switch', '--orphan', 'orphan');
+    await git(a.path, 'config', 'branch.orphan.remote', 'origin');
+    await git(a.path, 'config', 'branch.orphan.merge', merge);
+
+    const result = await crawl(['--folder', '0:.']);
+
+    expect(result.stdout).toContain(`${a.path} ${reason}\nBranch: orphan\n`);
+  });
+});
+
 describe('crawl: pull', { timeout: 60_000 }, () => {
   it('pulls the commits pushed elsewhere', async () => {
     const a = await createRepo(sandbox, 'a');
