@@ -43,6 +43,8 @@ export interface CommandContext {
   readonly stderr: NodeJS.WritableStream;
   // stdin is a terminal, so questions can be asked
   readonly interactive: boolean;
+  // stdout is a terminal, so the screen can be cleared and redrawn
+  readonly stdoutIsTerminal: boolean;
   // ANSI styles are written to stdout
   readonly colors: boolean;
   // Aborted with an InterruptedError when the user presses Ctrl+C

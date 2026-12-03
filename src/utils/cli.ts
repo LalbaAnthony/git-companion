@@ -58,6 +58,12 @@ export class Cli {
     this.#context.stdout.write(`${this.#style(message, style)}\n`);
   }
 
+  // Written as is, without style or added newline: output of a program that
+  // carries its own colors
+  write(text: string): void {
+    this.#context.stdout.write(text);
+  }
+
   questionText(
     message: string,
     style: Style = 'white',

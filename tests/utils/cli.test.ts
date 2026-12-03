@@ -45,6 +45,14 @@ describe('Cli.print', () => {
   });
 });
 
+describe('Cli.write', () => {
+  it('writes the text as is, even with colors', () => {
+    const context = createContext({ colors: true });
+    new Cli(context).write('\u001b[32mgreen\u001b[m\nno newline');
+    expect(context.stdout.text()).toBe('\u001b[32mgreen\u001b[m\nno newline');
+  });
+});
+
 describe('Cli.clear', () => {
   it('moves the cursor home and clears the screen', () => {
     const context = createContext();

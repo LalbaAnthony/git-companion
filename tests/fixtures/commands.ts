@@ -89,6 +89,7 @@ export function createContext(
     homeDir: process.cwd(),
     stdin: new PassThrough(),
     interactive: false,
+    stdoutIsTerminal: false,
     colors: false,
     ...overrides,
     signal,

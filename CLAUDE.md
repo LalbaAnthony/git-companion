@@ -10,7 +10,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 
 ## Status
 
-- Five functions are implemented: `crawl`, `ignore`, `acp`, `stray` and `unhooked` (see [crawl decisions](#crawl-decisions), [ignore decisions](#ignore-decisions), [acp decisions](#acp-decisions), [stray decisions](#stray-decisions) and [unhooked decisions](#unhooked-decisions)).
+- Six functions are implemented: `crawl`, `ignore`, `acp`, `stray`, `unhooked` and `watch` (see [crawl decisions](#crawl-decisions), [ignore decisions](#ignore-decisions), [acp decisions](#acp-decisions), [stray decisions](#stray-decisions), [unhooked decisions](#unhooked-decisions) and [watch decisions](#watch-decisions)).
 - The number of functions will grow, and every function has its own, different options.
 
 ## Commands
@@ -19,7 +19,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 npm run lint        # eslint, type-aware on src/ and tests/
 npm run lint:fix
 npm run typecheck   # tsc with tsconfig.json: src/ + tests/, noEmit
-npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl, stray and unhooked tests drive real git repositories)
+npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl, stray, unhooked and watch tests drive real git repositories)
 npm run test:watch
 npm run build       # tsc -p tsconfig.build.json: src/ -> dist/
 npm run dev         # build in watch mode
@@ -51,7 +51,8 @@ src/commands/ignore.ts        the ignore function
 src/commands/acp.ts          the acp function
 src/commands/stray.ts         the stray function
 src/commands/unhooked.ts      the unhooked function
-src/utils/cli.ts              Cli (print, clear, questionText/List/Confirm) and shouldUseColors()
+src/commands/watch.ts         the watch function
+src/utils/cli.ts              Cli (print, write, clear, questionText/List/Confirm) and shouldUseColors()
 src/utils/process.ts          createProcessRunner(): capture() / run() of external programs, captureShell() of a command line
 src/utils/repo.ts             Repo: git operations on a working copy
 src/utils/message-command.ts  parseMessageCommand(), acceptedMessageCommand(), suggestMessage(), yesOption: the --message-command and --yes shared by crawl and acp
@@ -72,7 +73,7 @@ tests/fixtures/commands.ts    fake commands (alpha, beta-long-name), captureStre
 tests/fixtures/git.ts         sandbox with an isolated git config, repo/remote factories
 tests/fixtures/prompts.ts     answerInTurn() (inquirer's validation loop on the mocked input), anyValidate
 tests/types/                  test-only types: commands.ts (CapturedStream, TestContext), git.ts (Sandbox, RepoFixture)
-tests/commands/               crawl, ignore, acp, stray, unhooked and registry tests
+tests/commands/               crawl, ignore, acp, stray, unhooked, watch and registry tests
 tests/utils/                  Cli, process runner, concurrency and Conventional Commits tests
 ```
 
@@ -180,6 +181,18 @@ Reports the repositories that contain a hooks folder git does not use. Every poi
 - Output, through `Cli` on stdout, in stray's style: `Crawling folders and scanning repos...` (white), `<N> repo(s) skipped : <names>` (warning, success if 0), `<N> repo(s) with hooks : <names>` (info), then after one blank line, for each unhooked repository, `<name> has <folders> but git uses <folder>` (warning, folders present in `--path` order, the folder exactly as git prints it) and with `--fix` `Enabled <path> in <name>.` (success). It ends with a single block, two blank lines above and one below, without blank lines inside: `<N> unhooked repo(s) : <names>` (warning) or `No unhooked repo.` (success); with `--fix` and at least one unhooked repository, `<N> repo(s) fixed : <names>` (success, warning if 0); `<N> repo(s) failed : <names>` (error) when a repository failed. Being unhooked is not a failure: exit code 0.
 - A failing `git rev-parse` prints `git rev-parse failed in <name>.` (error) and the repository is not checked; a failing `git config` prints `git config failed in <name>.` (error) after the output of git. Both fail the repository, the run goes on and ends with exit code 1.
 - Ctrl+C prints `Interrupted. Aborting check.` (warning) and exits with 130.
+
+## watch decisions
+
+Shows `git status -sb` of the current repository, refreshed until Ctrl+C. Every point below was decided by the user. Do not change any of them without asking. `docs/usage.md` describes the resulting behavior in full.
+
+- It runs in a loop, so it must never run a command that modifies anything: `git --no-optional-locks status -sb` (a plain `git status` rewrites `.git/index` under `index.lock`), `git rev-parse --show-toplevel` and `git config --get-colorbool` only, and no fetch (ahead/behind are as of the last fetch).
+- `-i/--interval <seconds>`, default `5`: trimmed, digits only, at least 1, else `option '--interval' expects a whole number of seconds of at least 1, got '<value>'` (usage error). The wait starts when the previous round ends: rounds never overlap.
+- Checks, after the option values: stdout not a terminal is a `CommandError` (`cannot watch: stdout is not a terminal`, on stderr, exit 1); then acp's checks and texts, through `Cli` on stdout: `Not a git repository.` and `Not at repo root (<root>). Aborting.` (exit 1).
+- Each round: git status is captured first, then `Cli.clear()` (which leaves a blank first line), the header `Every <N>s: git status -sb    <HH:MM:SS>` (info, local 24-hour time; it names `git status -sb`, not the real command line), a blank line, git's stdout, git's stderr on stderr. Output taller than the window piles up in the scrollback: accepted.
+- git's colors: only when `context.colors` and `git config --get-colorbool color.status true` prints `true` (read once), passed as `-c color.status=always|never`.
+- A failing `git status` draws the round as usual (header, git's error), then `git status failed.` (error) and exit 1: the watch stops, it does not retry.
+- Ctrl+C prints a blank line and `Stopped watching.` (warning) below the last round, exit 130.
 
 ## Conventional Commits decisions
 

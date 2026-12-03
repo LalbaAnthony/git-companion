@@ -23,6 +23,7 @@ const exitCode = await main({
     stdout: process.stdout,
     stderr: process.stderr,
     interactive: process.stdin.isTTY,
+    stdoutIsTerminal: process.stdout.isTTY,
     colors: shouldUseColors(process.stdout.isTTY, process.env),
     signal: interruption.signal,
     runner: createProcessRunner({ signal: interruption.signal }),

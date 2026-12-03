@@ -33,13 +33,14 @@ To call it as `git-companion` from any directory:
 
 ## Functions
 
-| Function   | Purpose                                                                        |
-| ---------- | ------------------------------------------------------------------------------ |
-| `crawl`    | Find Git repositories, commit and push the ones that need it, pull the others. |
-| `ignore`   | Add patterns to the `.gitignore` of the current repository.                    |
-| `acp`      | Add, commit and push every change of the current repository.                   |
-| `stray`    | Report the repositories on a watched branch while other branches exist.        |
-| `unhooked` | Report the repositories that contain a hooks folder that git does not use.     |
+| Function   | Purpose                                                                              |
+| ---------- | ------------------------------------------------------------------------------------ |
+| `crawl`    | Find Git repositories, commit and push the ones that need it, pull the others.       |
+| `ignore`   | Add patterns to the `.gitignore` of the current repository.                          |
+| `acp`      | Add, commit and push every change of the current repository.                         |
+| `stray`    | Report the repositories on a watched branch while other branches exist.              |
+| `unhooked` | Report the repositories that contain a hooks folder that git does not use.           |
+| `watch`    | Show `git status -sb` of the current repository, refreshed until Ctrl+C, read-only.  |
 
 ### crawl
 
@@ -202,6 +203,31 @@ With `--fix`, each unhooked repository then gets `git config --local core.hooksP
 The run prints `Crawling folders and scanning repos...`, then `<N> repo(s) skipped : <names>` and `<N> repo(s) with hooks : <names>`, then, after a blank line, the lines of the unhooked repositories. It ends with one block: `<N> unhooked repo(s) : <names>`, or `No unhooked repo.`; with `--fix`, when a repository is unhooked, `<N> repo(s) fixed : <names>`; and `<N> repo(s) failed : <names>` when a repository failed. The exit code is 0 unless a repository failed.
 
 A failing `git rev-parse --git-path hooks` prints `git rev-parse failed in <name>.` as an error, and the repository is not checked. It and a failing `git config` fail the repository: the next repositories are still processed, and the run ends with exit code 1. Ctrl+C prints `Interrupted. Aborting check.` and exits with 130.
+
+### watch
+
+```sh
+npx @lalba-anthony/git-companion watch
+npx @lalba-anthony/git-companion watch -i 2
+```
+
+| Option                       | Effect                                                                                                                                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `-i`, `--interval <seconds>` | Seconds between two refreshes, default `5`. Surrounding blanks are removed; anything but a whole number of at least 1 is a usage error. |
+
+Shows `git status -sb` of the current repository and refreshes it until Ctrl+C. The function never changes anything: it runs `git --no-optional-locks status -sb`, because a plain `git status` refreshes `.git/index` under `index.lock`, which can make a git command run at the same time in another terminal fail. It never fetches either, so the ahead and behind counts are those of the last fetch, pull or push.
+
+Checks, in this order, after the option values:
+
+1. stdout must be a terminal, since the screen is cleared on each round: otherwise `git-companion: cannot watch: stdout is not a terminal` on stderr, exit code 1.
+2. Outside of a working tree: `Not a git repository.`, exit code 1.
+3. The current directory must be the root of its working tree, compared as by [acp](#acp). Otherwise: `Not at repo root (<root>). Aborting.`, exit code 1.
+
+Each round runs `git status -sb`, then clears the screen and draws a blank line, the header `Every <N>s: git status -sb    <HH:MM:SS>` (info style, local time of the refresh), a blank line and the output of git, its stderr included. The screen is cleared only once git is done, so it never stays blank while git starts. The next round starts `--interval` seconds after the end of the previous one, so rounds never overlap. An output taller than the window leaves a copy of itself in the scrollback on each round.
+
+The colors of git are kept when the CLI uses colors (see [Environment variables](#environment-variables)) and the git configuration colors `git status` on a terminal (`color.status`, else `color.ui`), as read once at startup by `git config --get-colorbool color.status true`.
+
+When `git status` fails (repository deleted or moved, corrupted `.git`, git missing from the PATH), the round is drawn as usual with the error of git, followed by `git status failed.` as an error, and the function stops with exit code 1. Ctrl+C leaves the last round on screen, prints a blank line and `Stopped watching.` as a warning, and exits with 130.
 
 ## Conventional Commits
 

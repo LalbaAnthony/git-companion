@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { ProcessRunner } from '../types/command.js';
+import type { CapturedProcess, ProcessRunner } from '../types/command.js';
 import type { StatusV2, WorkingCopyState } from '../types/repo.js';
 import { isDirectory, isFile, pathExists } from './fs.js';
 
@@ -191,6 +191,31 @@ export class Repo {
 
   status(): Promise<number> {
     return this.#run(['status', '-sb']);
+  }
+
+  // Whether git colors git status on a terminal (color.status, else
+  // color.ui). False when git fails: the next git command reports the cause.
+  async statusColors(): Promise<boolean> {
+    const result = await this.#capture([
+      'config',
+      '--get-colorbool',
+      'color.status',
+      'true',
+    ]);
+    return result.exitCode === 0 && result.stdout.trim() === 'true';
+  }
+
+  // git status -sb without writing anything: a plain git status refreshes
+  // .git/index under index.lock, which can make a git command run alongside
+  // fail. The output is captured, so the colors are decided here.
+  shortStatus(colors: boolean): Promise<CapturedProcess> {
+    return this.#capture([
+      '--no-optional-locks',
+      '-c',
+      `color.status=${colors ? 'always' : 'never'}`,
+      'status',
+      '-sb',
+    ]);
   }
 
   async diffShortstat(): Promise<number> {
