@@ -1,4 +1,4 @@
-import { input } from '@inquirer/prompts';
+import { confirm, input } from '@inquirer/prompts';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -121,7 +121,6 @@ describe('crawl: arguments', () => {
       "option '--default-message' is not a Conventional Commits message: description must not start with an uppercase letter",
     ],
     [['--repo', 'a', '--message-command='], "option '--message-command' requires a non-empty command"],
-    [['--repo', 'a', '-y'], "option '--yes' requires '--message-command'"],
   ])('rejects %j', async (args, message) => {
     const result = await crawl(args);
 
@@ -143,7 +142,7 @@ describe('crawl: arguments', () => {
       '  -c, --message-command <command>   Shell command run in each repository to commit, whose output is suggested as the message\n',
     );
     expect(result.stdout).toContain(
-      '  -y, --yes                         Commit the output of the message command without asking\n',
+      '  -y, --yes                         Push without asking, and commit the output of the message command without asking\n',
     );
     expect(result.stdout).toContain(
       '  -n, --no-conventional             Accept commit messages that do not follow Conventional Commits\n',
@@ -313,7 +312,7 @@ describe('crawl: classification', { timeout: 60_000 }, () => {
     await git(a.path, 'config', 'status.aheadBehind', 'false');
     await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
 
-    const result = await crawl(['--folder', '0:.']);
+    const result = await crawl(['--folder', '0:.', '--yes']);
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`${a.path} has unpushed commits.\nBranch: main\n`);
@@ -338,7 +337,7 @@ describe('crawl: classification', { timeout: 60_000 }, () => {
     await git(a.path, 'push', '-u', 'origin', 'feature');
     await git(a.path, 'push', 'origin', '--delete', 'feature');
 
-    const result = await crawl(['--folder', '0:.']);
+    const result = await crawl(['--folder', '0:.', '--yes']);
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`${a.path} has no upstream branch.\nBranch: feature\n`);
@@ -406,6 +405,8 @@ describe('crawl: push', { timeout: 60_000 }, () => {
       { message: commitQuestion, default: 'feat: various updates', validate: anyValidate },
       expect.anything(),
     );
+    // The commit message question is the confirmation
+    expect(confirm).not.toHaveBeenCalled();
     expect(await lastRemoteSubject(a.remote ?? '')).toBe('feat: my change');
     expect(await git(a.path, 'status', '--porcelain')).toBe('');
   });
@@ -493,29 +494,72 @@ describe('crawl: push', { timeout: 60_000 }, () => {
     expect(result.stdout.endsWith('\n\n1 repo(s) failed : a\n\n')).toBe(true);
   });
 
-  it('pushes unpushed commits without asking', async () => {
+  it('lists the unpushed commits, then pushes them once confirmed', async () => {
     const a = await createRepo(sandbox, 'a');
     await writeFile(path.join(a.path, 'local.txt'), 'local\n');
     await git(a.path, 'add', '.');
     await git(a.path, 'commit', '-m', 'local commit');
+    vi.mocked(confirm).mockResolvedValueOnce(true);
 
     const result = await crawl(['--folder', '0:.'], { interactive: true });
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`${a.path} has unpushed commits.\nBranch: main\n`);
+    expect(result.stdout).toMatch(/\n[0-9a-f]{7,} local commit\n/);
     expect(result.stdout).toContain('a pushed.\n');
     expect(input).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      { message: 'Push a?', default: false },
+      expect.anything(),
+    );
     expect(await lastRemoteSubject(a.remote ?? '')).toBe('local commit');
   });
 
-  it('publishes a clean branch that has no upstream', async () => {
+  it('leaves a clean repository untouched when the push is declined', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+
+    const result = await crawl(['--folder', '0:.'], { interactive: true });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain('Skipping a.\n');
+    expect(result.stdout).not.toContain('a pushed.');
+    expect(result.stdout).toContain('\n\nAll repos have been successfully synced.\n');
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('initial');
+  });
+
+  it('fails a clean repository when no confirmation can be asked, and keeps going', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+    await createRepo(sandbox, 'b');
+
+    const result = await crawl(['--folder', '0:.'], { interactive: false });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain(
+      'Cannot ask for a push confirmation in a: stdin is not a terminal.\n',
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    const failure = result.stdout.indexOf('Cannot ask');
+    expect(result.stdout.indexOf(`Pulling ${inWorkspace('b')}...`)).toBeGreaterThan(failure);
+    expect(result.stdout.endsWith('\n\n1 repo(s) failed : a\n\n')).toBe(true);
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('initial');
+  });
+
+  it('publishes a clean branch that has no upstream once confirmed', async () => {
     const a = await createRepo(sandbox, 'a');
     await git(a.path, 'switch', '-c', 'feature');
+    vi.mocked(confirm).mockResolvedValueOnce(true);
 
-    const result = await crawl(['--folder', '0:.']);
+    const result = await crawl(['--folder', '0:.'], { interactive: true });
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`${a.path} has no upstream branch.\nBranch: feature\n`);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      { message: 'Push a?', default: false },
+      expect.anything(),
+    );
     expect(result.stdout).toContain('a pushed.\n');
     expect(await lastRemoteSubject(a.remote ?? '', 'feature')).toBe('initial');
     expect(await git(a.path, 'rev-parse', '--abbrev-ref', '@{u}')).toBe('origin/feature');
@@ -531,6 +575,7 @@ describe('crawl: push', { timeout: 60_000 }, () => {
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain(`${a.path} has uncommitted changes.\nBranch: feature\n`);
+    expect(confirm).not.toHaveBeenCalled();
     expect(await lastRemoteSubject(a.remote ?? '', 'feature')).toBe('feat: on feature');
   });
 
@@ -545,13 +590,14 @@ describe('crawl: push', { timeout: 60_000 }, () => {
     expect(result.stdout).toContain('Branch: \n');
     expect(result.stdout).toContain('Detached HEAD in a.\n');
     expect(input).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     expect(result.stdout.endsWith('\n\n1 repo(s) failed : a\n\n')).toBe(true);
   });
 
   it('fails the push of a repository without origin', async () => {
     await createRepo(sandbox, 'local', { remote: false });
 
-    const result = await crawl(['--folder', '0:.']);
+    const result = await crawl(['--folder', '0:.', '--yes']);
 
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toContain(`${inWorkspace('local')} has no upstream branch.\n`);
@@ -691,6 +737,7 @@ describe('crawl: message command', { timeout: 60_000 }, () => {
     await git(a.path, 'add', '.');
     await git(a.path, 'commit', '-m', 'local commit');
     const command = await messageCommand("process.stdout.write('feat: suggested');");
+    vi.mocked(confirm).mockResolvedValueOnce(true);
 
     const result = await crawl(['--folder', '0:.', '-c', command], { interactive: true });
 
@@ -767,6 +814,47 @@ describe('crawl: --yes', { timeout: 60_000 }, () => {
     expect(await lastRemoteSubject(b.remote ?? '')).toBe('feat: update b');
   });
 
+  it('pushes the clean repositories without asking, also without a terminal and without --message-command', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+    const b = await createRepo(sandbox, 'b');
+    await git(b.path, 'switch', '-c', 'feature');
+
+    const result = await crawl(['--folder', '0:.', '-y'], { interactive: false });
+
+    expect(result.exitCode).toBe(0);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(result.stdout).toMatch(/\n[0-9a-f]{7,} local commit\n/);
+    expect(result.stdout).toContain('a pushed.\n');
+    expect(result.stdout).toContain('b pushed.\n');
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('local commit');
+    expect(await lastRemoteSubject(b.remote ?? '', 'feature')).toBe('initial');
+  });
+
+  it('still asks the commit message without --message-command', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await writeFile(path.join(a.path, 'change.txt'), 'change\n');
+    const b = await createRepo(sandbox, 'b');
+    await writeFile(path.join(b.path, 'change.txt'), 'change\n');
+    vi.mocked(input).mockResolvedValueOnce('feat: typed');
+
+    const asked = await crawl(['--repo', 'a', '--yes'], { interactive: true });
+    const unasked = await crawl(['--repo', 'b', '--yes'], { interactive: false });
+
+    expect(asked.exitCode).toBe(0);
+    expect(input).toHaveBeenCalledExactlyOnceWith(
+      { message: commitQuestion, default: 'feat: various updates', validate: anyValidate },
+      expect.anything(),
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('feat: typed');
+    expect(unasked.exitCode).toBe(1);
+    expect(unasked.stdout).toContain(
+      'Cannot ask for a commit message in b: stdin is not a terminal.\n',
+    );
+    expect(await lastRemoteSubject(b.remote ?? '')).toBe('initial');
+  });
+
   it('commits any output with --no-conventional', async () => {
     const a = await createRepo(sandbox, 'a');
     await writeFile(path.join(a.path, 'change.txt'), 'change\n');
@@ -812,6 +900,20 @@ describe('crawl: interruption and output', { timeout: 60_000 }, () => {
     expect(result.exitCode).toBe(130);
     expect(result.stdout.endsWith('\n\nInterrupted. Aborting sync.\n\n')).toBe(true);
     expect(result.stderr).toBe('');
+    expect(await lastRemoteSubject(a.remote ?? '')).toBe('initial');
+  });
+
+  it('aborts with 130 when the push confirmation is interrupted', async () => {
+    const a = await createRepo(sandbox, 'a');
+    await git(a.path, 'commit', '--allow-empty', '-m', 'local commit');
+    const interruption = new Error('User force closed the prompt with SIGINT');
+    interruption.name = 'ExitPromptError';
+    vi.mocked(confirm).mockRejectedValueOnce(interruption);
+
+    const result = await crawl(['--folder', '0:.'], { interactive: true });
+
+    expect(result.exitCode).toBe(130);
+    expect(result.stdout.endsWith('\n\nInterrupted. Aborting sync.\n\n')).toBe(true);
     expect(await lastRemoteSubject(a.remote ?? '')).toBe('initial');
   });
 

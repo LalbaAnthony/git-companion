@@ -224,6 +224,13 @@ export class Repo {
     return this.#run(['diff', '--shortstat', `origin/${branch}`]);
   }
 
+  // Commits of HEAD that its upstream does not have, one line each. No pager:
+  // the output goes to the terminal in the middle of a run, and a pager would
+  // wait for a key on a long list.
+  logUnpushed(): Promise<number> {
+    return this.#run(['--no-pager', 'log', '--oneline', '@{u}..HEAD']);
+  }
+
   add(): Promise<number> {
     return this.#run(['add', '.']);
   }

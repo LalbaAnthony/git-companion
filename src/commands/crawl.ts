@@ -19,12 +19,7 @@ import {
   repoNames,
   scanRepos,
 } from '../utils/discovery.js';
-import {
-  acceptedMessageCommand,
-  parseMessageCommand,
-  suggestMessage,
-  yesOption,
-} from '../utils/message-command.js';
+import { parseMessageCommand, suggestMessage } from '../utils/message-command.js';
 import type { Repo } from '../utils/repo.js';
 import { defineCommand } from './define.js';
 
@@ -68,6 +63,33 @@ function reportFailure(cli: Cli, step: string, repo: Repo): Outcome {
   return 'failed';
 }
 
+// The commit message question confirms the push of a repository with
+// uncommitted changes; a clean repository gets its own question, unless
+// --yes. Resolves with the outcome when the repository stops here, undefined
+// when it is pushed.
+async function confirmPush(
+  repo: Repo,
+  settings: CommitSettings,
+  cli: Cli,
+  context: CommandContext,
+): Promise<Outcome | undefined> {
+  if (settings.pushWithoutAsking) {
+    return undefined;
+  }
+  if (!context.interactive) {
+    cli.print(
+      `Cannot ask for a push confirmation in ${repo.name}: stdin is not a terminal.`,
+      'error',
+    );
+    return 'failed';
+  }
+  if (await cli.questionConfirm(`Push ${repo.name}?`, 'white')) {
+    return undefined;
+  }
+  cli.print(`Skipping ${repo.name}.`, 'warning');
+  return 'skipped';
+}
+
 async function pushRepo(
   { repo, reason }: RepoToPush,
   settings: CommitSettings,
@@ -95,6 +117,9 @@ async function pushRepo(
   // Informational only: a failure is shown by git itself and does not stop the repository
   await repo.status();
   await repo.diffShortstat();
+  if (reason === 'unpushed') {
+    await repo.logUnpushed();
+  }
 
   if (branch === '') {
     cli.print(`Detached HEAD in ${repo.name}.`, 'error');
@@ -169,6 +194,11 @@ async function pushRepo(
     if ((await repo.commit(message)) !== 0) {
       return reportFailure(cli, 'git commit', repo);
     }
+  } else {
+    const outcome = await confirmPush(repo, settings, cli, context);
+    if (outcome !== undefined) {
+      return outcome;
+    }
   }
 
   const pushExitCode = (await repo.hasUpstream())
@@ -231,7 +261,14 @@ export const crawl = defineCommand({
       description:
         'Shell command run in each repository to commit, whose output is suggested as the message',
     },
-    yes: yesOption,
+    // Not the yesOption of acp: here --yes also confirms the push, and does
+    // not require --message-command
+    yes: {
+      type: 'boolean',
+      short: 'y',
+      description:
+        'Push without asking, and commit the output of the message command without asking',
+    },
     'no-conventional': noConventionalOption,
   },
 
@@ -260,11 +297,9 @@ export const crawl = defineCommand({
     const settings: CommitSettings = {
       defaultMessage,
       messageCommand,
-      acceptedCommand: acceptedMessageCommand(
-        options.yes,
-        messageCommand,
-        commandName,
-      ),
+      // --yes without --message-command still asks the commit message
+      acceptedCommand: options.yes ? messageCommand : undefined,
+      pushWithoutAsking: options.yes,
       conventional,
     };
 

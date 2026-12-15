@@ -3,10 +3,12 @@ import type { BooleanOptionSpec, CommandContext } from '../types/command.js';
 import type { Cli } from './cli.js';
 import { conventionalCommitViolation } from './conventional-commit.js';
 
-// --message-command and --yes, shared by every function that commits, so that
-// they behave the same everywhere
+// --message-command, shared by every function that commits, so that it
+// behaves the same everywhere, and the --yes of acp. crawl declares its own
+// --yes, which also confirms the push and does not require --message-command,
+// and reuses the run of the command.
 
-// --yes, declared as is by every function that commits
+// --yes of acp
 export const yesOption = {
   type: 'boolean',
   short: 'y',

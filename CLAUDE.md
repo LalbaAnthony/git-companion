@@ -55,7 +55,7 @@ src/commands/watch.ts         the watch function
 src/utils/cli.ts              Cli (print, write, clear, questionText/List/Confirm) and shouldUseColors()
 src/utils/process.ts          createProcessRunner(): capture() / run() of external programs, captureShell() of a command line
 src/utils/repo.ts             Repo: git operations on a working copy
-src/utils/message-command.ts  parseMessageCommand(), acceptedMessageCommand(), suggestMessage(), yesOption: the --message-command and --yes shared by crawl and acp
+src/utils/message-command.ts  parseMessageCommand(), suggestMessage(): the --message-command shared by crawl and acp; yesOption, acceptedMessageCommand(): the --yes of acp (crawl declares its own)
 src/utils/conventional-commit.ts  conventionalCommitViolation(), checkMessageOption(), commitAnswerError(), noConventionalOption: the Conventional Commits check shared by crawl and acp
 src/utils/discovery.ts        parseDiscoveryTargets(), discoverRepos(), scanRepos(), folderOption, repoNames(): the repository discovery and parallel scan shared by crawl, stray and unhooked
 src/utils/concurrency.ts      mapConcurrently(): order-preserving map with a limit on the calls in progress
