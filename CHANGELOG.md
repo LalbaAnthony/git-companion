@@ -1,3 +1,10 @@
+# [1.8.0](https://github.com/LalbaAnthony/git-companion/compare/v1.7.1...v1.8.0) (2026-12-03)
+
+
+### Features
+
+* **watch:** add read-only git status -sb refresh loop ([d8c38f0](https://github.com/LalbaAnthony/git-companion/commit/d8c38f08a388e6e90d41d1d3f9d1dcf77c8bbf7c))
+
 ## [1.7.1](https://github.com/LalbaAnthony/git-companion/compare/v1.7.0...v1.7.1) (2026-12-01)
 
 
