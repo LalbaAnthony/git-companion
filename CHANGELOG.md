@@ -1,3 +1,10 @@
+## [1.8.1](https://github.com/LalbaAnthony/git-companion/compare/v1.8.0...v1.8.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **crawl:** confirm the push of clean repositories ([885d0fe](https://github.com/LalbaAnthony/git-companion/commit/885d0fe7934108de3ce919c3d027c82a4d613db4))
+
 # [1.8.0](https://github.com/LalbaAnthony/git-companion/compare/v1.7.1...v1.8.0) (2026-12-03)
 
 
