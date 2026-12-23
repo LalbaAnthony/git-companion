@@ -1,6 +1,6 @@
 {
   "name": "@lalba-anthony/git-companion",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "description": "A companion tool for managing Git repositories efficiently.",
   "keywords": [
     "cli",

@@ -1,3 +1,10 @@
+# [1.9.0](https://github.com/LalbaAnthony/git-companion/compare/v1.8.1...v1.9.0) (2026-12-23)
+
+
+### Features
+
+* **harvest:** clone and pull the repositories of GitHub and GitLab ([89c2302](https://github.com/LalbaAnthony/git-companion/commit/89c23024c2acc818070871511202582f140a8f2b))
+
 ## [1.8.1](https://github.com/LalbaAnthony/git-companion/compare/v1.8.0...v1.8.1) (2026-12-15)
 
 
