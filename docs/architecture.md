@@ -13,7 +13,7 @@ src/errors.ts              GCError and its subclasses, with their exit codes
 src/version.ts             reads the version from package.json on demand
 src/commands/index.ts      the registry: every function exposed by the CLI
 src/commands/define.ts     defineCommand(): typed declaration of a function
-src/commands/<name>.ts     one file per function (crawl.ts, ignore.ts, acp.ts, stray.ts, unhooked.ts, watch.ts)
+src/commands/<name>.ts     one file per function (crawl.ts, ignore.ts, acp.ts, stray.ts, unhooked.ts, watch.ts, harvest.ts)
 src/utils/cli.ts           Cli: styled output and questions; shouldUseColors()
 src/utils/process.ts       createProcessRunner(): runs external programs (git, user command lines)
 src/utils/repo.ts          Repo: a Git working copy driven through the git executable
@@ -21,6 +21,7 @@ src/utils/message-command.ts  --message-command, shared by crawl and acp: valida
 src/utils/conventional-commit.ts  Conventional Commits check and --no-conventional, shared by crawl and acp
 src/utils/discovery.ts     --repo / --folder parsing, repository walk and deduplication, opt-out and parallel scan, shared by crawl, stray and unhooked
 src/utils/concurrency.ts   mapConcurrently(): order-preserving map with a limit on the calls in progress
+src/utils/hosting.ts       listHost(): repositories of a GitHub or GitLab host, through gh and glab; remoteUrlKey()
 src/utils/fs.ts            canonicalPath(), pathExists(), isDirectory(), isFile()
 src/types/command.ts       Command, option specs, CommandContext, ProcessRunner, ProcessRunnerOptions
 src/types/cli.ts           CliArguments, MainOptions, the parseArgs tokens (TokenizeConfig, Token, OptionToken)
@@ -31,6 +32,7 @@ src/types/repo.ts          StatusV2, WorkingCopyState of utils/repo.ts
 src/types/crawl.ts         the types of the crawl function
 src/types/stray.ts         the types of the stray function
 src/types/unhooked.ts      the types of the unhooked function
+src/types/harvest.ts       the types of the harvest function and of utils/hosting.ts
 tests/types/               the test-only types of the fixtures (commands.ts, git.ts)
 ```
 
@@ -46,7 +48,9 @@ cli.ts -> commands/index.ts -> commands/<name>.ts -> commands/define.ts
                                                   -> utils/message-command.ts (crawl, acp) -> utils/conventional-commit.ts
                                                   -> utils/conventional-commit.ts (crawl, acp)
                                                   -> utils/discovery.ts (crawl, stray, unhooked) -> utils/repo.ts, utils/fs.ts, utils/concurrency.ts
-                                                  -> utils/fs.ts (unhooked, acp, watch)
+                                                  -> utils/fs.ts (unhooked, acp, watch, harvest)
+                                                  -> utils/hosting.ts (harvest) -> utils/concurrency.ts, utils/discovery.ts
+                                                  -> utils/concurrency.ts, utils/discovery.ts (harvest: resolvePath() only)
 ```
 
 In code, a function of the CLI is called a command, because `function` is a reserved word. User-facing text says function.
@@ -137,3 +141,4 @@ A command writes through `new Cli(context)` (or `context.stdout`), runs programs
 - The scan that follows the discovery runs in parallel, 8 repositories at a time (`scanRepos()`, through `mapConcurrently()`), and uses as few git processes as possible: the walk itself only reads the file system and takes milliseconds, while starting a process costs about 250 ms on some Windows machines, so the scan dominated the run (110 s for 90 repositories, sequential). A scan prints nothing; each function reports the results afterwards in discovery order, so the output does not depend on the order in which the scans finish. After a failure (an interruption, git missing from the PATH) no new scan starts and the running ones are awaited before the error propagates. crawl classifies a repository with a single `git status --porcelain=v2 --branch --ahead-behind` (`Repo.workingCopyState()`) instead of `git status`, `git rev-parse @{u}` and `git rev-list @{u}..HEAD`, with the same results: a detached HEAD never has an upstream even when git status prints the one of the branch it was detached from, an upstream branch that no longer exists counts as no upstream, and only a branch without any commit needs an extra `git rev-parse @{u}`. unhooked reads `git rev-parse --git-path hooks` during the scan rather than in its sequential check loop. The steps whose output the user reads (pull, push, fetch, `git config`) stay sequential. A cache of the discovered repositories was considered and rejected: it would save the walk only, under 0.1% of the run.
 - unhooked asks git for the folder it runs the hooks from (`git rev-parse --git-path hooks`) instead of reading `core.hooksPath`: git resolves the configuration levels, the `~` expansion and the `.git/hooks` default itself, so the function judges what git actually does. That folder is compared with each expected folder twice, as written (which works for a hooks folder that does not exist, such as an uninstalled `.husky/_`), then with symbolic links resolved.
 - watch runs in a loop, so it runs read-only git commands only: `git --no-optional-locks status -sb` (`Repo.shortStatus()`), since a plain `git status` refreshes `.git/index` under `index.lock` and can make a git command run alongside fail, and no fetch. Its output is captured rather than inherited, so that the screen is cleared only once git is done (starting git costs about 250 ms on some Windows machines, a visible blank on every round); git then sees a pipe and drops its colors, so watch passes `-c color.status=always` when the CLI uses colors and `git config --get-colorbool color.status true` says git would color a terminal. The wait between rounds is split into delays below 2^31 ms, beyond which `setTimeout()` fires at once and would turn a huge `--interval` into a busy loop.
+- harvest lists the hosts through `gh api graphql` and `glab api` (`src/utils/hosting.ts`), always with an explicit `--hostname`, so that the repository of the current directory never selects the host. On GitHub it uses GraphQL rather than REST, because only GraphQL tells whether a repository is empty; each page goes through `--jq '... | tojson'`, which keeps one object per line whatever the number of pages. On GitLab it uses `--output ndjson` for the same reason. The output is validated before use: a repository name becomes a folder, so a name that would lead out of the root is refused. Only a `CommandError` (CLI missing, non-zero exit, unexpected output) is reported and survived; an interruption propagates. An existing clone is matched by the host and path of its raw `remote.origin.url`, and that key is printed instead of the URL, which may contain a password.

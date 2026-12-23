@@ -184,6 +184,29 @@ export class Repo {
     return this.#run(['pull']);
   }
 
+  // Never merges nor rebases: fails when the local branch has diverged
+  pullFastForward(): Promise<number> {
+    return this.#run(['pull', '--ff-only']);
+  }
+
+  // URL of origin as configured, before any url.<base>.insteadOf rewriting;
+  // undefined without origin
+  async originUrl(): Promise<string | undefined> {
+    const result = await this.#capture(['config', '--get', 'remote.origin.url']);
+    const url = result.stdout.trim();
+    return result.exitCode === 0 && url !== '' ? url : undefined;
+  }
+
+  // Creates the working copy: run from the parent directory, which must
+  // exist, since the path itself does not yet
+  cloneFrom(url: string): Promise<number> {
+    return this.#runner.run(
+      'git',
+      ['clone', '--', url, this.path],
+      path.dirname(this.path),
+    );
+  }
+
   // Every remote; remote-tracking branches deleted on their remote are removed
   fetchAll(): Promise<number> {
     return this.#run(['fetch', '--all', '--prune']);

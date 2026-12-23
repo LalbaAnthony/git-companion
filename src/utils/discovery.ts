@@ -39,7 +39,7 @@ function expandHome(value: string, homeDir: string): string {
   return value;
 }
 
-function resolvePath(value: string, context: CommandContext): string {
+export function resolvePath(value: string, context: CommandContext): string {
   return path.resolve(context.cwd, expandHome(value, context.homeDir));
 }
 

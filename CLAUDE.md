@@ -10,7 +10,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 
 ## Status
 
-- Six functions are implemented: `crawl`, `ignore`, `acp`, `stray`, `unhooked` and `watch` (see [crawl decisions](docs/decisions/crawl.md), [ignore decisions](docs/decisions/ignore.md), [acp decisions](docs/decisions/acp.md), [stray decisions](docs/decisions/stray.md), [unhooked decisions](docs/decisions/unhooked.md) and [watch decisions](docs/decisions/watch.md)).
+- Seven functions are implemented: `crawl`, `ignore`, `acp`, `stray`, `unhooked`, `watch` and `harvest` (see [crawl decisions](docs/decisions/crawl.md), [ignore decisions](docs/decisions/ignore.md), [acp decisions](docs/decisions/acp.md), [stray decisions](docs/decisions/stray.md), [unhooked decisions](docs/decisions/unhooked.md), [watch decisions](docs/decisions/watch.md) and [harvest decisions](docs/decisions/harvest.md)).
 - The number of functions will grow, and every function has its own, different options.
 
 ## Commands
@@ -19,7 +19,7 @@ The file layout and overall structure are intentional and must be kept. Extend i
 npm run lint        # eslint, type-aware on src/ and tests/
 npm run lint:fix
 npm run typecheck   # tsc with tsconfig.json: src/ + tests/, noEmit
-npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl, stray, unhooked and watch tests drive real git repositories)
+npm test            # vitest run, tests/**/*.test.ts (~25 s: crawl, stray, unhooked, watch and harvest tests drive real git repositories)
 npm run test:watch
 npm run build       # tsc -p tsconfig.build.json: src/ -> dist/
 npm run dev         # build in watch mode
@@ -52,6 +52,7 @@ src/commands/acp.ts          the acp function
 src/commands/stray.ts         the stray function
 src/commands/unhooked.ts      the unhooked function
 src/commands/watch.ts         the watch function
+src/commands/harvest.ts       the harvest function
 src/utils/cli.ts              Cli (print, write, clear, questionText/List/Confirm) and shouldUseColors()
 src/utils/process.ts          createProcessRunner(): capture() / run() of external programs, captureShell() of a command line
 src/utils/repo.ts             Repo: git operations on a working copy
@@ -59,6 +60,7 @@ src/utils/message-command.ts  parseMessageCommand(), suggestMessage(): the --mes
 src/utils/conventional-commit.ts  conventionalCommitViolation(), checkMessageOption(), commitAnswerError(), noConventionalOption: the Conventional Commits check shared by crawl and acp
 src/utils/discovery.ts        parseDiscoveryTargets(), discoverRepos(), scanRepos(), folderOption, repoNames(): the repository discovery and parallel scan shared by crawl, stray and unhooked
 src/utils/concurrency.ts      mapConcurrently(): order-preserving map with a limit on the calls in progress
+src/utils/hosting.ts          listHost(): repositories of a GitHub or GitLab host through gh and glab; remoteUrlKey(): origin comparison
 src/utils/fs.ts               canonicalPath(), pathExists(), isDirectory(), isFile() (follow symlinks, false on error)
 src/types/command.ts          Command, option specs, OptionValues, CommandContext, ProcessRunner, ProcessRunnerOptions
 src/types/cli.ts              CliArguments (help | version | run), MainOptions, TokenizeConfig, Token, OptionToken
@@ -69,11 +71,12 @@ src/types/repo.ts             StatusV2, WorkingCopyState
 src/types/crawl.ts            PushReason, RepoToPush, Outcome, CommitSettings
 src/types/stray.ts            WatchedRepo, CheckOutcome
 src/types/unhooked.ts         HookedRepo, HooksOutcome, SummaryLine
+src/types/harvest.ts          HostTarget, RemoteRepo, HostListing, RepoFilters, HarvestAction, HarvestEntry
 tests/fixtures/commands.ts    fake commands (alpha, beta-long-name), captureStream(), createContext(), writeNodeCommand()
 tests/fixtures/git.ts         sandbox with an isolated git config, repo/remote factories
 tests/fixtures/prompts.ts     answerInTurn() (inquirer's validation loop on the mocked input), anyValidate
 tests/types/                  test-only types: commands.ts (CapturedStream, TestContext), git.ts (Sandbox, RepoFixture)
-tests/commands/               crawl, ignore, acp, stray, unhooked, watch and registry tests
+tests/commands/               crawl, ignore, acp, stray, unhooked, watch, harvest and registry tests
 tests/utils/                  Cli, process runner, concurrency and Conventional Commits tests
 ```
 
@@ -131,6 +134,7 @@ The decisions of the user on each function, and on the Conventional Commits chec
 - `docs/decisions/stray.md`: stray.
 - `docs/decisions/unhooked.md`: unhooked.
 - `docs/decisions/watch.md`: watch.
+- `docs/decisions/harvest.md`: harvest.
 - `docs/decisions/conventional-commits.md`: the Conventional Commits check of crawl and acp.
 
 A shared module carries the decisions of every function that uses it: read all of their files before changing it. `src/utils/discovery.ts`: crawl, stray, unhooked. `src/utils/message-command.ts`: crawl, acp. `src/utils/conventional-commit.ts`: conventional-commits, crawl, acp. `src/utils/cli.ts`: all of them, since every output text is part of a contract.

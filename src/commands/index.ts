@@ -1,6 +1,7 @@
 import type { Command } from '../types/command.js';
 import { acp } from './acp.js';
 import { crawl } from './crawl.js';
+import { harvest } from './harvest.js';
 import { ignore } from './ignore.js';
 import { stray } from './stray.js';
 import { unhooked } from './unhooked.js';
@@ -15,4 +16,5 @@ export const commands: readonly Command[] = [
   stray,
   unhooked,
   watch,
+  harvest,
 ];

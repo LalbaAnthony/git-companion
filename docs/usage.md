@@ -7,7 +7,7 @@ npx @lalba-anthony/git-companion --help
 npx @lalba-anthony/git-companion --version
 ```
 
-Running the CLI without any argument prints the general help, like `--help`. Node.js 24 or later and `git` in the `PATH` are required.
+Running the CLI without any argument prints the general help, like `--help`. Node.js 24 or later and `git` in the `PATH` are required. [harvest](#harvest) also needs `gh` or `glab`.
 
 ## From a clone
 
@@ -41,6 +41,7 @@ To call it as `git-companion` from any directory:
 | `stray`    | Report the repositories on a watched branch while other branches exist.              |
 | `unhooked` | Report the repositories that contain a hooks folder that git does not use.           |
 | `watch`    | Show `git status -sb` of the current repository, refreshed until Ctrl+C, read-only.  |
+| `harvest`  | Clone every repository of GitHub and GitLab accounts, pull the ones already cloned.  |
 
 ### crawl
 
@@ -229,6 +230,54 @@ Each round runs `git status -sb`, then clears the screen and draws a blank line,
 The colors of git are kept when the CLI uses colors (see [Environment variables](#environment-variables)) and the git configuration colors `git status` on a terminal (`color.status`, else `color.ui`), as read once at startup by `git config --get-colorbool color.status true`.
 
 When `git status` fails (repository deleted or moved, corrupted `.git`, git missing from the PATH), the round is drawn as usual with the error of git, followed by `git status failed.` as an error, and the function stops with exit code 1. Ctrl+C leaves the last round on screen, prints a blank line and `Stopped watching.` as a warning, and exits with 130.
+
+### harvest
+
+```sh
+npx @lalba-anthony/git-companion harvest --github github.com -r ~/projects
+npx @lalba-anthony/git-companion harvest --github github.com --gitlab gitlab.com --gitlab git.example.com -r ~/projects --dry-run
+npx @lalba-anthony/git-companion harvest --gitlab git.example.com -o acme -e "*-archive" -e "acme/legacy/*"
+```
+
+| Option                      | Effect                                                                                                                                                                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--github <host>`           | GitHub host: `github.com` or a GitHub Enterprise Server instance. Repeatable.                                                                                                                                                                  |
+| `--gitlab <host>`           | GitLab host: `gitlab.com` or a private instance. Repeatable.                                                                                                                                                                                   |
+| `-r`, `--root <path>`       | Folder that receives the clones, created when missing. Default: the current directory. A leading `~` is expanded.                                                                                                                              |
+| `-o`, `--owner <name>`      | Account, organization or group to keep, instead of all. Repeatable, case ignored. A GitLab group includes its subgroups, and a subgroup is given by its full path (`acme/team`).                                                               |
+| `-e`, `--exclude <pattern>` | Repository to leave out. Repeatable, case ignored. Compared with the name and with `<owner>/<name>`; `*` stands for any characters, slashes included. Replaces the default `.github`: to keep it, repeat it (`-e .github -e "acme/*"`). |
+| `--archived`                | Include the archived repositories.                                                                                                                                                                                                             |
+| `--forks`                   | Include the forks.                                                                                                                                                                                                                             |
+| `--https`                   | Clone over HTTPS instead of SSH. Repositories already cloned keep their own remote URL.                                                                                                                                                        |
+| `-d`, `--dry-run`           | Print what would be cloned and pulled, and change nothing. The hosts are still listed.                                                                                                                                                         |
+
+At least one `--github` or `--gitlab` is required. A host is a bare host name with an optional port, without `https://`. The repositories are listed with the official CLI of each service, [`gh`](https://cli.github.com/) and [`glab`](https://docs.gitlab.com/cli/), which must be in the `PATH` and logged in to the host first: `gh auth login --hostname <host>`, `glab auth login --hostname <host>`. Listing the organizations requires the `read:org` scope on GitHub, which `gh auth login` requests by default.
+
+The root must not be inside a Git working tree, since the clones would land in it: otherwise `cannot clone into <root>: it is inside the repository <path>` is printed on stderr, with exit code 1, before anything is listed.
+
+Repositories listed on each host, the `--github` hosts first, then the `--gitlab` ones, each in command-line order:
+
+- GitHub: the repositories owned by the logged-in account, then those of its organizations.
+- GitLab: the personal projects of the logged-in account, then every project it is a member of, directly or through a group or subgroup. The personal projects of other users are left out.
+
+They are then filtered. Each reason prints one line, `<N> repo(s) <reason> : <names>`: `excluded` (`--exclude`), `pending deletion` (GitLab, always left out), `archived`, `forked` and `empty` (no commit, always left out).
+
+Every repository goes to `<root>/<name>`, without a folder for its owner. When several repositories have the same name, case ignored, the first one listed gets it, and the others print `<owner>/<name> ignored : name already taken by <owner>/<name>`. Then, for each repository:
+
+| `<root>/<name>`                                                | Action                                                                         |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Does not exist                                                 | `git clone`.                                                                   |
+| Is a clone of this repository, over SSH or HTTPS               | `git pull --ff-only`, which fails when the local branch has diverged.          |
+| Is a clone of this repository with a `.nogitautomation` file   | Left untouched, listed in `<N> repo(s) skipped : <names>`.                     |
+| Is not a repository, has no `origin`, or has another `origin` | Left untouched, `<owner>/<name> ignored : <reason>` is printed as a warning. |
+
+The origins are compared by host and path, whatever the protocol, the user and the port. An SSH host alias (`git@work:acme/api.git`) is therefore seen as another repository. The `.nogitautomation` file is read before the origin.
+
+Clones and pulls run one after the other, with the output of git shown as it is produced, so git and ssh may ask for credentials. A failure prints `git clone failed in <owner>/<name>.` or `git pull failed in <owner>/<name>.`, and the run goes on. It ends with `<N> repo(s) cloned, <N> repo(s) pulled.`, or `Dry run: nothing was changed.`, then `<N> repo(s) failed : <names>` when there are any.
+
+A host that cannot be listed (CLI missing, not logged in, network down) prints `Cannot list <host>: <reason>`, and the other hosts are still processed: a name it would have taken may then go to a repository of the next host. An organization that cannot be listed prints `Cannot list <organization> on <host>: <reason>` and the rest of the host is processed. The run then ends with `<N> host(s) not fully listed : <hosts>`. An `--owner` that matches no repository is reported as a warning.
+
+The exit code is 1 when a repository failed or a host was not fully listed, 0 otherwise: ignored repositories are not failures. Ctrl+C prints `Interrupted. Aborting harvest.` and exits with 130. On Windows, an interrupted clone can leave an incomplete folder behind, whose next pull fails: delete it to clone again.
 
 ## Conventional Commits
 
